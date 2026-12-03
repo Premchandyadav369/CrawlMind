@@ -1,0 +1,26 @@
+services:
+  - type: web
+    name: crawlmind-api
+    env: python
+    region: oregon
+    buildCommand: "pip install -e ./apps/api"
+    startCommand: "uvicorn crawlmind_api.main:app --host 0.0.0.0 --port $PORT"
+    healthCheckPath: /health
+    envVars:
+      - key: ENVIRONMENT
+        value: production
+      - key: API_KEY
+        generateValue: true
+
+  - type: web
+    name: crawlmind-web
+    env: node
+    region: oregon
+    buildCommand: "cd apps/web && npm install && npm run build"
+    startCommand: "cd apps/web && npm start"
+    envVars:
+      - key: NEXT_PUBLIC_API_URL
+        fromService:
+          type: web
+          name: crawlmind-api
+          property: host
