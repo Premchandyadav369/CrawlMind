@@ -16,6 +16,7 @@ from crawlmind_api.rag.chunker import DocumentChunk
 from crawlmind_api.rag.vector_store import vector_store
 from crawlmind_api.routers import (
     crawl,
+    detective,
     graph,
     health,
     jarvis,
@@ -104,6 +105,7 @@ app.add_middleware(
 # Register API Routers
 app.include_router(health.router)
 app.include_router(crawl.router)
+app.include_router(detective.router)
 app.include_router(search.router)
 app.include_router(research.router)
 app.include_router(jarvis.router)

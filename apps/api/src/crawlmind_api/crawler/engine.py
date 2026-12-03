@@ -1,6 +1,6 @@
 """
-Crawl Engine: Asynchronous crawler coordinator wiring legal compliance, RAG indexing,
-Knowledge Graph extraction, SQLite persistence, and live telemetry.
+Crawl Engine: Asynchronous crawler coordinator supporting COMPLIANCE and DETECTIVE
+(cross-domain investigative demonstration) modes, RAG indexing, Graph extraction, and persistence.
 """
 
 import asyncio
@@ -32,17 +32,32 @@ logger = logging.getLogger("crawlmind.engine")
 
 
 class CrawlJob:
-    def __init__(self, job_id: str, seed_urls: list[str], max_depth: int, max_pages: int):
+    def __init__(
+        self,
+        job_id: str,
+        seed_urls: list[str],
+        max_depth: int,
+        max_pages: int,
+        mode: str = "COMPLIANCE",
+        follow_external_links: bool = False,
+        ignore_robots: bool = False,
+        max_domains: int = 10,
+    ):
         self.job_id = job_id
         self.seed_urls = seed_urls
         self.max_depth = max_depth
         self.max_pages = max_pages
+        self.mode = mode
+        self.follow_external_links = follow_external_links
+        self.ignore_robots = ignore_robots
+        self.max_domains = max_domains
         self.status = "PENDING"
         self.pages_crawled = 0
         self.pages_failed = 0
         self.pages_skipped_legal = 0
         self.chunks_indexed = 0
         self.triples_extracted = 0
+        self.discovered_domains: list[str] = []
         self.crawled_documents: list[dict[str, Any]] = []
         self.created_at = time.time()
         self.completed_at: float | None = None
@@ -52,6 +67,9 @@ class CrawlJob:
         return {
             "job_id": self.job_id,
             "status": self.status,
+            "mode": self.mode,
+            "follow_external_links": self.follow_external_links,
+            "ignore_robots": self.ignore_robots,
             "seed_urls": self.seed_urls,
             "max_depth": self.max_depth,
             "max_pages": self.max_pages,
@@ -60,6 +78,7 @@ class CrawlJob:
             "pages_skipped_legal": self.pages_skipped_legal,
             "chunks_indexed": self.chunks_indexed,
             "triples_extracted": self.triples_extracted,
+            "discovered_domains_count": len(self.discovered_domains),
             "created_at": self.created_at,
             "completed_at": self.completed_at,
         }
@@ -71,7 +90,7 @@ class CrawlJob:
 
 
 class CrawlEngine:
-    """Enterprise Async Crawl Pipeline Manager with Legal Compliance, RAG & Graph Indexing."""
+    """Enterprise Async Crawl Pipeline Manager with Compliance & Detective OSINT Modes."""
 
     def __init__(self) -> None:
         self.jobs: dict[str, CrawlJob] = {}
@@ -105,11 +124,16 @@ class CrawlEngine:
         max_depth: int = 3,
         max_pages: int = 100,
         run_sync: bool = False,
+        mode: str = "COMPLIANCE",
+        follow_external_links: bool = False,
+        ignore_robots: bool = False,
+        max_domains: int = 10,
     ) -> str:
-        bounded_depth = max(0, min(max_depth, settings.MAX_CRAWL_DEPTH))
+        max_depth_cap = 10 if mode == "DETECTIVE" else settings.MAX_CRAWL_DEPTH
+        bounded_depth = max(0, min(max_depth, max_depth_cap))
         bounded_pages = max(1, min(max_pages, settings.MAX_PAGES_PER_JOB))
+        bounded_domains = max(1, min(max_domains, 50))
 
-        # Serverless platforms (Vercel/AWS Lambda) freeze background tasks after returning HTTP response.
         is_serverless = bool(os.environ.get("VERCEL") or os.environ.get("AWS_LAMBDA_FUNCTION_NAME"))
         execute_inline = run_sync or is_serverless
         if is_serverless:
@@ -121,6 +145,10 @@ class CrawlEngine:
             seed_urls=seed_urls,
             max_depth=bounded_depth,
             max_pages=bounded_pages,
+            mode=mode,
+            follow_external_links=follow_external_links,
+            ignore_robots=ignore_robots,
+            max_domains=bounded_domains,
         )
         self.jobs[job_id] = job
         metrics.active_jobs_count += 1
@@ -151,14 +179,25 @@ class CrawlEngine:
     async def _run_job(self, job: CrawlJob) -> None:
         job.status = "RUNNING"
         await telemetry_bus.publish(
-            job.job_id, "JOB_STARTED", {"job_id": job.job_id, "seeds": job.seed_urls}
+            job.job_id,
+            "JOB_STARTED",
+            {
+                "job_id": job.job_id,
+                "mode": job.mode,
+                "follow_external_links": job.follow_external_links,
+                "ignore_robots": job.ignore_robots,
+                "seeds": job.seed_urls,
+            },
         )
 
-        frontier = URLFrontier(crawl_delay_seconds=settings.CRAWL_DELAY_SECONDS)
+        delay = 0.1 if job.mode == "DETECTIVE" else settings.CRAWL_DELAY_SECONDS
+        frontier = URLFrontier(crawl_delay_seconds=delay)
         for url in job.seed_urls:
             frontier.add_target(url, depth=0, priority=10)
 
-        allowed_domains = {urlparse(u).netloc.lower() for u in job.seed_urls if urlparse(u).netloc}
+        seed_domains = {urlparse(u).netloc.lower() for u in job.seed_urls if urlparse(u).netloc}
+        seen_domains: set[str] = set(seed_domains)
+        job.discovered_domains = sorted(seen_domains)
 
         try:
             while (
@@ -169,23 +208,37 @@ class CrawlEngine:
                     continue
 
                 domain = urlparse(target.url).netloc.lower()
-                if domain not in allowed_domains:
+                if not domain:
                     continue
 
-                # --- LEGAL COMPLIANCE CHECK 1: Async robots.txt ---
-                compliance = await robots_cache.is_allowed_async(target.url)
-                if not compliance.allowed:
-                    job.pages_skipped_legal += 1
-                    await telemetry_bus.publish(
-                        job.job_id,
-                        "LEGAL_SKIPPED",
-                        {"url": target.url, "reason": compliance.reason},
-                    )
-                    continue
+                if domain not in seed_domains:
+                    if not job.follow_external_links:
+                        continue
+                    if domain not in seen_domains:
+                        if len(seen_domains) >= job.max_domains:
+                            continue
+                        seen_domains.add(domain)
+                        job.discovered_domains = sorted(seen_domains)
+
+                # --- LEGAL COMPLIANCE CHECK 1: Async robots.txt (unless demo override enabled) ---
+                crawl_delay: float | None = None
+                robots_allowed = True
+                if not job.ignore_robots:
+                    compliance = await robots_cache.is_allowed_async(target.url)
+                    robots_allowed = compliance.allowed
+                    crawl_delay = compliance.crawl_delay
+                    if not compliance.allowed:
+                        job.pages_skipped_legal += 1
+                        await telemetry_bus.publish(
+                            job.job_id,
+                            "LEGAL_SKIPPED",
+                            {"url": target.url, "reason": compliance.reason},
+                        )
+                        continue
 
                 # Apply adaptive token bucket delay
-                wait_sec = rate_limiter.acquire(domain, custom_delay=compliance.crawl_delay)
-                if wait_sec > 0:
+                wait_sec = rate_limiter.acquire(domain, custom_delay=crawl_delay)
+                if wait_sec > 0 and job.mode != "DETECTIVE":
                     await asyncio.sleep(min(wait_sec, 2.0))
 
                 await telemetry_bus.publish(
@@ -212,7 +265,7 @@ class CrawlEngine:
 
                 # --- LEGAL COMPLIANCE CHECK 2: X-Robots-Tag / HTML Meta directives ---
                 directives = RobotsMetaInspector.inspect(result.headers, parsed.robots_meta)
-                if directives["noindex"]:
+                if directives["noindex"] and not job.ignore_robots:
                     job.pages_skipped_legal += 1
                     await telemetry_bus.publish(
                         job.job_id,
@@ -221,7 +274,7 @@ class CrawlEngine:
                     )
                     continue
 
-                # --- LEGAL COMPLIANCE CHECK 3: PII Data Minimization (GDPR/CCPA) ---
+                # --- LEGAL COMPLIANCE CHECK 3: PII Data Minimization (always sanitize credentials/SSNs/cards) ---
                 sanitized_text = PIIDataMinimizer.sanitize(parsed.clean_text)
 
                 # --- INDEX INTO HYBRID RAG VECTOR STORE ---
@@ -237,20 +290,46 @@ class CrawlEngine:
                 # --- EXTRACT KNOWLEDGE GRAPH TRIPLES ---
                 extracted_count = knowledge_graph_store.ingest_text(sanitized_text)
                 clean_domain = domain.split(":")[0]
+                graph_triples: list[EntityTriple] = []
                 if parsed.title and parsed.title != "Untitled Document":
                     short_title = parsed.title[:60].strip()
-                    knowledge_graph_store.add_triples(
-                        [EntityTriple(clean_domain, "publishes", short_title, confidence=0.95)]
+                    graph_triples.append(
+                        EntityTriple(clean_domain, "publishes", short_title, confidence=0.95)
                     )
-                    extracted_count += 1
+                if job.follow_external_links:
+                    for ext_host in parsed.investigative_data.get("external_domains", [])[:15]:
+                        clean_ext = ext_host.split(":")[0]
+                        if clean_ext and clean_ext != clean_domain:
+                            graph_triples.append(
+                                EntityTriple(clean_domain, "links_to", clean_ext, confidence=0.9)
+                            )
+                if graph_triples:
+                    knowledge_graph_store.add_triples(graph_triples)
+                    extracted_count += len(graph_triples)
                 job.triples_extracted += extracted_count
 
                 job.pages_crawled += 1
                 metrics.extracted_documents_total += 1
 
+                lower_headers = {k.lower(): v for k, v in result.headers.items()}
+                headers_snapshot = {
+                    k: lower_headers[k]
+                    for k in (
+                        "server",
+                        "x-powered-by",
+                        "content-type",
+                        "x-robots-tag",
+                        "strict-transport-security",
+                        "content-security-policy",
+                    )
+                    if k in lower_headers
+                }
+
                 doc_record = {
                     "url": parsed.url,
+                    "domain": clean_domain,
                     "title": parsed.title,
+                    "depth": target.depth,
                     "status_code": result.status_code,
                     "duration_ms": duration_ms,
                     "word_count": parsed.word_count,
@@ -258,6 +337,10 @@ class CrawlEngine:
                     "clean_text": sanitized_text[:4000],
                     "metadata": parsed.metadata,
                     "structured_data": parsed.structured_data,
+                    "investigative_data": parsed.investigative_data,
+                    "headers_snapshot": headers_snapshot,
+                    "robots_allowed": robots_allowed,
+                    "links_count": len(parsed.links),
                     "crawled_at": time.time(),
                 }
                 job.crawled_documents.append(doc_record)
@@ -272,18 +355,26 @@ class CrawlEngine:
                         "duration_ms": duration_ms,
                         "word_count": parsed.word_count,
                         "chunks_created": len(chunks),
-                        "discovered_links": len(parsed.links) if not directives["nofollow"] else 0,
+                        "discovered_links": (
+                            len(parsed.links)
+                            if (not directives["nofollow"] or job.ignore_robots)
+                            else 0
+                        ),
                     },
                 )
 
-                # Discover and queue internal links
-                if not directives["nofollow"] and target.depth + 1 <= job.max_depth:
+                # Queue internal and (if permitted) external public links
+                can_follow = (not directives["nofollow"]) or job.ignore_robots
+                if can_follow and target.depth + 1 <= job.max_depth:
                     for link in parsed.links:
                         link_domain = urlparse(link).netloc.lower()
-                        if link_domain in allowed_domains:
-                            frontier.add_target(link, depth=target.depth + 1, priority=5)
+                        if link_domain in seed_domains:
+                            frontier.add_target(link, depth=target.depth + 1, priority=6)
+                        elif job.follow_external_links and link_domain:
+                            frontier.add_target(link, depth=target.depth + 1, priority=4)
 
-                await asyncio.sleep(settings.CRAWL_DELAY_SECONDS)
+                if delay > 0:
+                    await asyncio.sleep(delay)
 
             if not job.cancelled:
                 job.status = "COMPLETED"
@@ -304,6 +395,7 @@ class CrawlEngine:
                 {
                     "job_id": job.job_id,
                     "status": job.status,
+                    "mode": job.mode,
                     "total_crawled": job.pages_crawled,
                     "total_failed": job.pages_failed,
                     "skipped_legal": job.pages_skipped_legal,
