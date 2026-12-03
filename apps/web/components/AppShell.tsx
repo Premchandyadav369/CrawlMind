@@ -7,6 +7,7 @@ import {
   Activity,
   Bot,
   Cpu,
+  FolderSearch,
   Globe,
   type LucideIcon,
   Menu,
@@ -27,6 +28,7 @@ interface NavItem {
 
 const NAV_ITEMS: NavItem[] = [
   { href: '/', label: 'Overview', icon: Activity },
+  { href: '/detective', label: 'Detective Mode', icon: FolderSearch },
   { href: '/jarvis', label: 'J.A.R.V.I.S. Core', icon: Cpu },
   { href: '/crawls', label: 'Crawls & Telemetry', icon: Terminal },
   { href: '/research', label: 'Research & Schedules', icon: Bot },

@@ -245,7 +245,6 @@ export default function JarvisPage() {
             <button
               type="submit"
               disabled={running}
-              aria-label="Send command"
               className="btn-primary h-10 px-4 rounded-lg text-sm font-medium inline-flex items-center gap-1.5 disabled:opacity-50"
             >
               <ArrowUp className="h-4 w-4" strokeWidth={1.5} aria-hidden="true" />

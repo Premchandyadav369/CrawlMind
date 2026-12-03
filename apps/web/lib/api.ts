@@ -210,6 +210,86 @@ export interface JarvisCommandResponse {
   actions_taken: string[];
 }
 
+export interface DetectiveCaseSummary {
+  case_id: string;
+  title: string;
+  notes: string;
+  target_urls: string[];
+  job_id: string | null;
+  status: string;
+  pages_crawled: number;
+  pages_failed: number;
+  discovered_domains: number;
+  follow_external_links: boolean;
+  ignore_robots: boolean;
+  max_depth: number;
+  max_pages: number;
+  max_domains: number;
+  created_at: number;
+}
+
+export interface DetectiveDossier {
+  case: DetectiveCaseSummary;
+  buckets: {
+    domains: {
+      items: { domain: string; pages_crawled: number; external_refs: number; role: string }[];
+      cross_domain_links: { source: string; target: string }[];
+    };
+    entities: {
+      unique_entities: string[];
+      triples: {
+        subject: string;
+        predicate: string;
+        object: string;
+        confidence: number;
+        source_url: string;
+      }[];
+    };
+    contacts: {
+      emails: { value: string; source_url: string; domain: string }[];
+      phones: { value: string; source_url: string; domain: string }[];
+      handles: { value: string; source_url: string; domain: string }[];
+      social_profiles: { url: string; source_url: string; domain: string }[];
+    };
+    assets: {
+      files: { url: string; source_url: string }[];
+      feeds: { url: string; source_url: string }[];
+      script_hosts: { host: string; source_url: string }[];
+      json_ld: { source_url: string; schema: Record<string, unknown> }[];
+      tables: {
+        source_url: string;
+        table_index: number;
+        headers: string[];
+        rows_count: number;
+        rows: string[][];
+      }[];
+    };
+    security_signals: {
+      url: string;
+      domain: string;
+      https: boolean;
+      status_code: number;
+      duration_ms: number;
+      robots_allowed: boolean;
+      server?: string | null;
+      x_powered_by?: string | null;
+      hsts: boolean;
+      csp: boolean;
+      x_robots_tag?: string | null;
+    }[];
+    evidence: {
+      url: string;
+      domain: string;
+      title: string;
+      depth: number;
+      word_count: number;
+      links_count: number;
+      summary: string;
+      crawled_at?: number;
+    }[];
+  };
+}
+
 const API_KEY_STORAGE_KEY = 'crawlmind_api_key';
 
 export function getStoredApiKey(): string {
