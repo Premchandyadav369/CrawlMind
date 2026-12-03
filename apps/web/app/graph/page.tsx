@@ -1,8 +1,13 @@
 'use client';
 
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { AlertCircle, Network, RefreshCw, Route } from 'lucide-react';
-import { apiFetch, type GraphExportResponse, type GraphPathResponse } from '../../lib/api';
+import { AlertCircle, Database, Network, RefreshCw, Route } from 'lucide-react';
+import {
+  apiFetch,
+  type GraphExportResponse,
+  type GraphPathResponse,
+  type HydraDBStatusResponse,
+} from '../../lib/api';
 
 export default function GraphPage() {
   const [graph, setGraph] = useState<GraphExportResponse>({
@@ -11,6 +16,8 @@ export default function GraphPage() {
     summary: { total_nodes: 0, total_edges: 0 },
   });
   const [pagerank, setPagerank] = useState<Record<string, number>>({});
+  const [hydraStatus, setHydraStatus] = useState<HydraDBStatusResponse | null>(null);
+  const [syncMessage, setSyncMessage] = useState<string | null>(null);
   const [selectedNode, setSelectedNode] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
@@ -25,12 +32,14 @@ export default function GraphPage() {
 
   const loadGraph = useCallback(async () => {
     try {
-      const [graphData, rankData] = await Promise.all([
+      const [graphData, rankData, hydraData] = await Promise.all([
         apiFetch<GraphExportResponse>('/api/v1/graph/export'),
         apiFetch<{ pagerank: Record<string, number> }>('/api/v1/graph/pagerank'),
+        apiFetch<HydraDBStatusResponse>('/api/v1/graph/hydradb/status'),
       ]);
       setGraph(graphData);
       setPagerank(rankData.pagerank || {});
+      setHydraStatus(hydraData);
       if (graphData.nodes.length > 0) {
         setSelectedNode((prev) => prev || graphData.nodes[0].id);
         setSourceNode((prev) => prev || graphData.nodes[0].id);
@@ -101,6 +110,20 @@ export default function GraphPage() {
     }
   };
 
+  const handleSyncHydraDB = async () => {
+    setSyncMessage(null);
+    setError(null);
+    try {
+      const res = await apiFetch<{ message: string }>('/api/v1/graph/hydradb/sync', {
+        method: 'POST',
+      });
+      setSyncMessage(res.message);
+      await loadGraph();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'HydraDB sync failed');
+    }
+  };
+
   const highlightedPathNodes = new Set(pathResult?.path_nodes || []);
 
   return (
@@ -130,6 +153,46 @@ export default function GraphPage() {
           <AlertCircle className="h-4 w-4 text-[#e5484d] shrink-0" strokeWidth={1.5} aria-hidden="true" />
           <span>{error}</span>
         </div>
+      )}
+
+      {/* Top-Level HydraDB Distributed Engine Bar */}
+      {hydraStatus && (
+        <section
+          aria-label="HydraDB engine status"
+          className="surface-card rounded-xl p-4 flex flex-wrap items-center justify-between gap-4 text-xs"
+        >
+          <div className="flex flex-wrap items-center gap-4">
+            <div className="flex items-center gap-2">
+              <Database className="h-4 w-4 text-[#3b82f6]" strokeWidth={1.5} aria-hidden="true" />
+              <span className="font-medium text-[#ededed]">HydraDB engine:</span>
+              <span
+                className={`font-mono ${
+                  hydraStatus.reachable
+                    ? 'text-[#4cc38a]'
+                    : hydraStatus.enabled
+                    ? 'text-[#e5a04d]'
+                    : 'text-[#a1a1a6]'
+                }`}
+              >
+                {hydraStatus.backend}
+              </span>
+            </div>
+            <span className="font-mono text-[#85858b]">
+              graph={hydraStatus.graph_id} · cell={hydraStatus.cell_id}
+            </span>
+          </div>
+
+          <div className="flex items-center gap-3">
+            {syncMessage && <span className="text-[#4cc38a] font-mono">{syncMessage}</span>}
+            <button
+              type="button"
+              onClick={handleSyncHydraDB}
+              className="btn-secondary h-8 px-3 rounded-lg text-xs font-medium"
+            >
+              Sync to HydraDB
+            </button>
+          </div>
+        </section>
       )}
 
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
@@ -306,8 +369,9 @@ export default function GraphPage() {
               <div className="p-3 rounded-lg bg-[#232325] border border-[#ededed]/[0.08] text-xs space-y-1.5">
                 {pathResult.found ? (
                   <>
-                    <div className="text-[#4cc38a] font-mono">
-                      Hops: {pathResult.path_length}
+                    <div className="flex items-center justify-between text-[#4cc38a] font-mono">
+                      <span>Hops: {pathResult.path_length}</span>
+                      {pathResult.engine && <span className="text-[#85858b]">{pathResult.engine}</span>}
                     </div>
                     <div className="text-[#ededed] font-mono">
                       {pathResult.path_nodes?.join(' -> ')}

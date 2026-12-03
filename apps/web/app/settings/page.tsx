@@ -177,6 +177,16 @@ export default function SettingsPage() {
                 {metrics ? `${metrics.crawl_delay_seconds}s` : '—'}
               </dd>
             </div>
+            <div className="flex items-center justify-between py-2 border-b border-[#ededed]/[0.06]">
+              <dt className="text-[#a1a1a6]">HydraDB graph backend</dt>
+              <dd
+                className={`font-mono ${
+                  health?.hydradb?.reachable ? 'text-[#4cc38a]' : 'text-[#ededed]'
+                }`}
+              >
+                {health?.hydradb ? health.hydradb.backend : '—'}
+              </dd>
+            </div>
             <div className="flex items-center justify-between py-2">
               <dt className="text-[#a1a1a6]">Persistence backend</dt>
               <dd className="font-mono text-[#ededed] truncate max-w-[220px]">

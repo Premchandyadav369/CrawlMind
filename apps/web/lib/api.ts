@@ -1,3 +1,17 @@
+export interface HydraDBStatusResponse {
+  enabled: boolean;
+  reachable: boolean;
+  backend: string;
+  url: string;
+  bolt_uri?: string;
+  namespace?: string;
+  graph_id: string;
+  cell_id: string;
+  local_edges?: number;
+  local_nodes?: number;
+  synced_triples_session?: number;
+}
+
 export interface HealthResponse {
   status: string;
   project: string;
@@ -6,6 +20,7 @@ export interface HealthResponse {
   ssrf_guard: boolean;
   ssl_verification: boolean;
   storage_backend: string;
+  hydradb?: HydraDBStatusResponse;
 }
 
 export interface MetricsResponse {
@@ -134,6 +149,7 @@ export interface GraphPathResponse {
   path_length?: number;
   path_nodes?: string[];
   path_edges?: { from: string; to: string; predicate: string }[];
+  engine?: string;
 }
 
 export interface WorkspaceTenant {

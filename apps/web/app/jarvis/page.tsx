@@ -13,9 +13,9 @@ interface ChatMessage {
 
 const QUICK_PROMPTS = [
   'Show cluster status and telemetry briefing',
+  'Check HydraDB status and graph coordinates',
   'Find relation path between CrawlMind and Docker',
   'Summarize hybrid RAG architecture',
-  'Audit https://docs.python.org/3/ for compliance',
 ];
 
 export default function JarvisPage() {

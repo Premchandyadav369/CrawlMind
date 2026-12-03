@@ -156,17 +156,42 @@ export function AppShell({ children }: { children: React.ReactNode }) {
               )}
             </button>
 
-            <div className="flex items-center gap-2 text-xs">
-              <span
-                className={`h-2 w-2 rounded-full ${
-                  apiOffline ? 'bg-[#e5484d]' : health ? 'bg-[#4cc38a]' : 'bg-[#85858b]'
-                }`}
-                aria-hidden="true"
-              />
-              <span className="text-[#a1a1a6]">API:</span>
-              <span className="font-mono text-[#ededed]">
-                {apiOffline ? 'Offline' : health ? `Operational (${health.environment})` : 'Checking'}
-              </span>
+            <div className="flex items-center gap-4 text-xs">
+              <div className="flex items-center gap-2">
+                <span
+                  className={`h-2 w-2 rounded-full ${
+                    apiOffline ? 'bg-[#e5484d]' : health ? 'bg-[#4cc38a]' : 'bg-[#85858b]'
+                  }`}
+                  aria-hidden="true"
+                />
+                <span className="text-[#a1a1a6]">API:</span>
+                <span className="font-mono text-[#ededed]">
+                  {apiOffline ? 'Offline' : health ? `Operational (${health.environment})` : 'Checking'}
+                </span>
+              </div>
+
+              {health?.hydradb && (
+                <div className="hidden md:flex items-center gap-2 pl-4 border-l border-[#ededed]/[0.08]">
+                  <span
+                    className={`h-2 w-2 rounded-full ${
+                      health.hydradb.reachable
+                        ? 'bg-[#4cc38a]'
+                        : health.hydradb.enabled
+                        ? 'bg-[#e5a04d]'
+                        : 'bg-[#3b82f6]'
+                    }`}
+                    aria-hidden="true"
+                  />
+                  <span className="text-[#a1a1a6]">Graph:</span>
+                  <span className="font-mono text-[#ededed]">
+                    {health.hydradb.reachable
+                      ? 'HydraDB'
+                      : health.hydradb.enabled
+                      ? 'HydraDB (fallback)'
+                      : 'Local NetworkX'}
+                  </span>
+                </div>
+              )}
             </div>
           </div>
 
