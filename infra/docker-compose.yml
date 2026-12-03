@@ -1,6 +1,32 @@
 version: "3.8"
 
 services:
+  hydradb:
+    image: ghcr.io/hydra-db/hydradb:latest
+    ports:
+      - "7687:7687"
+      - "8443:8443"
+      - "9090:9090"
+    environment:
+      - CLOUD_PROVIDER=local
+      - LOCAL_PATH=/data
+      - GRAPH_NAMESPACE=default
+      - GRAPH_ID=default
+      - GRAPH_CELL_ID=cell-0
+      - GRAPH_CELLS=cell-0
+      - GRAPH_NODE_ID=node-0
+      - GRAPH_ADVERTISED_BOLT_ADDR=127.0.0.1:7687
+      - GRAPH_BOLT_NODE_ADDRESSES=node-0=127.0.0.1:7687
+      - GRAPH_AUTH_TOKEN_FILE=/run/secrets/auth-token
+      - GRAPH_ALLOW_PLAINTEXT=true
+    volumes:
+      - hydradb_data:/data
+    configs:
+      - source: hydradb_dev_token
+        target: /run/secrets/auth-token
+        mode: 0600
+    restart: always
+
   api:
     build:
       context: ../apps/api
@@ -11,6 +37,16 @@ services:
       - ENVIRONMENT=production
       - API_KEY=cm_live_enterprise_secret_key_2026
       - ALLOW_PRIVATE_IPS=false
+      - HYDRADB_ENABLED=true
+      - HYDRADB_URL=http://hydradb:8443
+      - HYDRADB_ADMIN_URL=http://hydradb:9090
+      - HYDRADB_BOLT_URI=bolt://hydradb:7687
+      - HYDRADB_TOKEN=local-development-token-32-bytes
+      - HYDRADB_NAMESPACE=default
+      - HYDRADB_GRAPH_ID=default
+      - HYDRADB_CELL_ID=cell-0
+    depends_on:
+      - hydradb
     restart: always
 
   web:
@@ -31,12 +67,9 @@ services:
       - "6379:6379"
     restart: always
 
-  postgres:
-    image: pgvector/pgvector:pg16
-    ports:
-      - "5432:5432"
-    environment:
-      POSTGRES_DB: crawlmind
-      POSTGRES_USER: crawlmind
-      POSTGRES_PASSWORD: crawlmind_secure_pass
-    restart: always
+volumes:
+  hydradb_data:
+
+configs:
+  hydradb_dev_token:
+    content: "local-development-token-32-bytes\n"

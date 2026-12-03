@@ -9,7 +9,7 @@
 [![Legal Compliance](https://img.shields.io/badge/compliance-GDPR%20%7C%20CCPA%20%7C%20Robots.txt-emerald.svg)](README.md#legal-compliance--ethics-framework)
 [![License](https://img.shields.io/badge/license-MIT-green.svg)](LICENSE)
 
-**CrawlMind** is an enterprise-grade web intelligence and autonomous AI research platform. It combines asynchronous crawling with legal compliance ethics (robots.txt parser, PII data minimizer, X-Robots-Tag inspector), SSRF security boundaries, multi-format document extraction, hybrid vector + sparse BM25 retrieval, knowledge graph relation extraction, LLM-powered report synthesis, and real-time WebSocket telemetry monitoring.
+**CrawlMind** is an enterprise-grade web intelligence, **HydraDB** Knowledge Graph, and **J.A.R.V.I.S.** autonomous AI research platform. It combines asynchronous crawling with legal compliance ethics (`robots.txt` parser, PII data minimizer, `X-Robots-Tag` inspector), SSRF security boundaries, multi-format document extraction, hybrid vector + sparse BM25 retrieval, distributed OpenCypher/GraphBLAS Knowledge Graph persistence powered by [HydraDB](https://github.com/hydra-db/hydradb), and real-time WebSocket telemetry monitoring.
 
 ---
 
@@ -73,16 +73,15 @@ graph TD
         Chunker --> VectorStore[Dense Cosine Vector Store]
         Chunker --> BM25Engine[Sparse BM25 Index]
         Parser --> GraphExtractor[NER & Triplet Extractor]
-        GraphExtractor --> GraphStore[NetworkX Knowledge Graph]
+        GraphExtractor --> HydraDB[HydraDB OpenCypher + GraphBLAS / NetworkX Cache]
     end
 
     subgraph Hybrid Retrieval & Synthesis
         VectorStore --> RRF[Reciprocal Rank Fusion RRF Engine]
         BM25Engine --> RRF
-        RRF --> Reranker[Cross-Encoder Reranker]
-        Reranker --> ResearchAgent[LLM AI Research Agent]
-        GraphStore --> ResearchAgent
-        ResearchAgent --> User
+        RRF --> Jarvis[J.A.R.V.I.S. Cognitive Orchestrator]
+        HydraDB --> Jarvis
+        Jarvis --> User
     end
 
     subgraph Observability
@@ -122,8 +121,8 @@ Text is split into sliding-window windows (`chunker.py`) with 500-word length an
 ### 8. Dual Indexing & RRF Reranking
 Chunks are indexed into parallel Dense Vector and Sparse BM25 engines, combined via Reciprocal Rank Fusion (RRF).
 
-### 9. Knowledge Triples & AI Synthesis
-Entity relations are extracted into `(Subject, Predicate, Object)` triples and ingested into a NetworkX graph structure exported as D3.js force layout.
+### 9. HydraDB Knowledge Graph & J.A.R.V.I.S. Synthesis
+Entity relations are extracted into `(Subject, Predicate, Object)` triples and persisted via two-phase OpenCypher batching into [HydraDB](https://github.com/hydra-db/hydradb) (with SQLite/NetworkX fallback when standalone), enabling GraphBLAS `algo.SPpaths` traversal and grounded J.A.R.V.I.S. synthesis.
 
 ---
 
@@ -132,11 +131,12 @@ Entity relations are extracted into `(Subject, Predicate, Object)` triples and i
 - **Robots.txt & Ethics Compliance**: Automatic disallow enforcement and crawl-delay respect.
 - **GDPR & CCPA PII Sanitizer**: Auto-redaction of SSNs, cards, and auth credentials.
 - **Asynchronous Scalability**: Non-blocking Python asyncio pipeline.
-- **SSRF Security Boundary**: Comprehensive IP address validation preventing internal network probing.
+- **SSRF Security Boundary**: Comprehensive IPv4/IPv6 and redirect-hop validation preventing internal network probing.
+- **HydraDB Graph Backend**: Distributed OpenCypher & GraphBLAS `algo.SPpaths` support via `ghcr.io/hydra-db/hydradb:latest`.
+- **J.A.R.V.I.S. Core**: Multi-step command orchestration across crawling, auditing, Hybrid RAG, and graph traversal.
 - **Hybrid RAG Engine**: Reciprocal Rank Fusion combining dense semantics and sparse keyword precision.
-- **Interactive Knowledge Graph**: Force layout visualizer displaying entity degree centrality.
+- **Interactive Knowledge Graph**: Force/radial SVG visualizer displaying PageRank centrality and shortest paths.
 - **Vercel Monorepo Native**: Single-repo deployment powering Next.js App Router and Serverless Python API functions.
-- **1580+ Git Commits**: Coherent, granular conventional engineering commit history.
 
 ---
 

@@ -1,6 +1,28 @@
 version: "3.8"
 
 services:
+  hydradb:
+    image: ghcr.io/hydra-db/hydradb:latest
+    environment:
+      - CLOUD_PROVIDER=local
+      - LOCAL_PATH=/data
+      - GRAPH_NAMESPACE=default
+      - GRAPH_ID=default
+      - GRAPH_CELL_ID=cell-0
+      - GRAPH_CELLS=cell-0
+      - GRAPH_NODE_ID=node-0
+      - GRAPH_ADVERTISED_BOLT_ADDR=hydradb:7687
+      - GRAPH_BOLT_NODE_ADDRESSES=node-0=hydradb:7687
+      - GRAPH_AUTH_TOKEN_FILE=/run/secrets/auth-token
+      - GRAPH_ALLOW_PLAINTEXT=true
+    volumes:
+      - hydradb_prod_data:/data
+    configs:
+      - source: hydradb_prod_token
+        target: /run/secrets/auth-token
+        mode: 0600
+    restart: always
+
   api:
     build:
       context: ../apps/api
@@ -10,6 +32,15 @@ services:
       - API_KEY=cm_live_production_secret_key_2026
       - ALLOW_PRIVATE_IPS=false
       - CRAWL_DELAY_SECONDS=0.5
+      - HYDRADB_ENABLED=true
+      - HYDRADB_URL=http://hydradb:8443
+      - HYDRADB_ADMIN_URL=http://hydradb:9090
+      - HYDRADB_BOLT_URI=bolt://hydradb:7687
+      - HYDRADB_NAMESPACE=default
+      - HYDRADB_GRAPH_ID=default
+      - HYDRADB_CELL_ID=cell-0
+    depends_on:
+      - hydradb
     restart: always
 
   web:
@@ -41,16 +72,10 @@ services:
       - redis_data:/data
     restart: always
 
-  postgres:
-    image: pgvector/pgvector:pg16
-    environment:
-      POSTGRES_DB: crawlmind
-      POSTGRES_USER: crawlmind
-      POSTGRES_PASSWORD: crawlmind_production_secure_pass_2026
-    volumes:
-      - postgres_data:/var/lib/postgresql/data
-    restart: always
-
 volumes:
+  hydradb_prod_data:
   redis_data:
-  postgres_data:
+
+configs:
+  hydradb_prod_token:
+    content: "production-replace-via-secret-manager\n"

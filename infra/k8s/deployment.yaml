@@ -16,9 +16,20 @@ spec:
     spec:
       containers:
       - name: crawlmind-api
-        image: crawlmind/api:v1.0
+        image: crawlmind/api:v1.2
         ports:
         - containerPort: 8000
+        env:
+        - name: HYDRADB_ENABLED
+          value: "true"
+        - name: HYDRADB_URL
+          value: "http://hydradb-query:8443"
+        - name: HYDRADB_ADMIN_URL
+          value: "http://hydradb-admin:9090"
+        - name: HYDRADB_GRAPH_ID
+          value: "default"
+        - name: HYDRADB_CELL_ID
+          value: "cell-0"
         livenessProbe:
           httpGet:
             path: /health
