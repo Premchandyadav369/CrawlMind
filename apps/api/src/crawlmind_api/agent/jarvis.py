@@ -20,6 +20,7 @@ from crawlmind_api.core.workspace import workspace_manager
 from crawlmind_api.crawler.engine import crawl_engine
 from crawlmind_api.crawler.legal import robots_cache
 from crawlmind_api.graph.analytics import graph_analytics_engine
+from crawlmind_api.graph.hydradb import HydraDBError, hydradb_client
 from crawlmind_api.graph.store import knowledge_graph_store
 from crawlmind_api.rag.hybrid_search import hybrid_search_engine
 from crawlmind_api.rag.summarizer import extractive_summarizer, topic_clusterer
@@ -86,6 +87,12 @@ class JarvisOrchestrator:
         return {
             "status": "NOMINAL" if failed_jobs == 0 else "ATTENTION",
             "cognition_mode": llm_mode,
+            "hydradb": {
+                "enabled": hydradb_client.enabled,
+                "graph_id": settings.HYDRADB_GRAPH_ID,
+                "cell_id": settings.HYDRADB_CELL_ID,
+                "url": settings.HYDRADB_URL,
+            },
             "telemetry": {
                 "pages_crawled": metrics.crawled_urls_total,
                 "indexed_chunks": vector_store.count,
@@ -205,6 +212,7 @@ class JarvisOrchestrator:
         wants_graph_path = any(
             k in lower for k in ("path", "connect", "link between", "related to")
         )
+        wants_hydradb = "hydradb" in lower
         wants_status = any(
             k in lower for k in ("status", "brief", "health", "metrics", "telemetry", "cluster")
         )
@@ -341,6 +349,45 @@ class JarvisOrchestrator:
                 )
                 context_lines.append(detail)
 
+        # Step D2: HydraDB Status / Sync
+        if wants_hydradb:
+            t0 = time.perf_counter()
+            if "sync" in lower and hydradb_client.enabled and execute_actions:
+                try:
+                    synced = knowledge_graph_store.sync_to_hydradb()
+                    detail = f"Synchronized {synced} triples to HydraDB ({settings.HYDRADB_GRAPH_ID}/{settings.HYDRADB_CELL_ID})"
+                    status_flag = "COMPLETED"
+                except (HydraDBError, httpx.HTTPError) as exc:
+                    detail = f"HydraDB sync error: {exc!s}"
+                    status_flag = "ERROR"
+                trace.append(
+                    JarvisExecutionStep(
+                        len(trace) + 1,
+                        "hydradb_sync",
+                        status_flag,
+                        (time.perf_counter() - t0) * 1000,
+                        detail,
+                    )
+                )
+                context_lines.append(detail)
+                actions_taken.append("Synchronized graph to HydraDB")
+            else:
+                h_status = await hydradb_client.check_health_async()
+                detail = (
+                    f"HydraDB enabled={h_status['enabled']}, reachable={h_status['reachable']}, "
+                    f"backend={h_status['backend']}, graph={h_status['graph_id']}/{h_status['cell_id']}"
+                )
+                trace.append(
+                    JarvisExecutionStep(
+                        len(trace) + 1,
+                        "hydradb_health",
+                        "COMPLETED",
+                        (time.perf_counter() - t0) * 1000,
+                        detail,
+                    )
+                )
+                context_lines.append(detail)
+
         # Step E: Status / Telemetry Briefing
         if wants_status:
             t0 = time.perf_counter()
@@ -406,6 +453,7 @@ class JarvisOrchestrator:
                 and not wants_audit
                 and not wants_status
                 and not wants_graph_path
+                and not wants_hydradb
             ):
                 joined_snippets = " ".join(c["snippet"] for c in citations)
                 summary = extractive_summarizer.summarize_text(joined_snippets, max_sentences=3)
@@ -448,6 +496,8 @@ class JarvisOrchestrator:
                 if wants_audit
                 else "GRAPH_ANALYTICS"
                 if wants_graph_path
+                else "HYDRADB_ENGINE"
+                if wants_hydradb
                 else "SYSTEM_BRIEFING"
                 if wants_status
                 else "RAG_INTELLIGENCE"

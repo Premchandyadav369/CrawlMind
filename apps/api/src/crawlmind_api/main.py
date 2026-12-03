@@ -74,9 +74,10 @@ def _seed_demo_knowledge_if_empty() -> None:
 
 @asynccontextmanager
 async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
-    """Load persisted state from SQLite on startup and seed demo entries if empty."""
+    """Load persisted state from SQLite/HydraDB on startup and seed demo entries if empty."""
     vector_store.load_from_storage()
     knowledge_graph_store.load_from_storage()
+    knowledge_graph_store.load_from_hydradb()
     crawl_engine.load_from_storage()
     _seed_demo_knowledge_if_empty()
     yield

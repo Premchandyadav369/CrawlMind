@@ -1,16 +1,21 @@
 """
-Graph Analytics Engine: Pure-Python PageRank Centrality and Entity Path Finding.
+Graph Analytics Engine: HydraDB GraphBLAS shortest-path + pure-Python PageRank Centrality.
 """
 
+import logging
 from typing import Any
 
+import httpx
 import networkx as nx  # type: ignore[import-untyped]
 
+from crawlmind_api.graph.hydradb import HydraDBError, hydradb_client
 from crawlmind_api.graph.store import knowledge_graph_store
+
+logger = logging.getLogger("crawlmind.graph.analytics")
 
 
 class GraphAnalyticsEngine:
-    """Enterprise Graph Analytics Subsystem (zero scipy dependency for lean serverless builds)."""
+    """Enterprise Graph Analytics Subsystem (HydraDB GraphBLAS + local pure-Python PageRank)."""
 
     @staticmethod
     def compute_pagerank(
@@ -47,12 +52,22 @@ class GraphAnalyticsEngine:
 
     @staticmethod
     def find_entity_path(source_entity: str, target_entity: str) -> dict[str, Any]:
+        # Prefer HydraDB GraphBLAS algo.SPpaths when HydraDB is enabled and reachable
+        if hydradb_client.enabled:
+            try:
+                hydra_res = hydradb_client.shortest_path_sync(source_entity, target_entity)
+                if hydra_res is not None:
+                    return hydra_res
+            except (HydraDBError, httpx.HTTPError) as exc:
+                logger.warning(f"HydraDB path query fell back to local NetworkX: {exc}")
+
         graph = knowledge_graph_store.graph
         if not graph.has_node(source_entity) or not graph.has_node(target_entity):
             return {
                 "found": False,
                 "reason": "One or both entities not found in Knowledge Graph.",
                 "path": [],
+                "engine": "networkx",
             }
 
         try:
@@ -78,12 +93,14 @@ class GraphAnalyticsEngine:
                 "path_length": len(path) - 1,
                 "path_nodes": path,
                 "path_edges": edges,
+                "engine": "networkx",
             }
         except nx.NetworkXNoPath:
             return {
                 "found": False,
                 "reason": f"No topological path connects '{source_entity}' to '{target_entity}'.",
                 "path": [],
+                "engine": "networkx",
             }
 
 
