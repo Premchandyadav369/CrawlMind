@@ -7,19 +7,34 @@ from typing import ClassVar
 
 
 class EntityTriple:
-    def __init__(self, subject: str, predicate: str, object_: str, confidence: float = 0.85):
+    def __init__(
+        self,
+        subject: str,
+        predicate: str,
+        object_: str,
+        confidence: float = 0.85,
+        source_url: str = "",
+        case_id: str = "",
+    ):
         self.subject = subject
         self.predicate = predicate
         self.object_ = object_
         self.confidence = confidence
+        self.source_url = source_url
+        self.case_id = case_id
 
     def to_dict(self) -> dict[str, float | str]:
-        return {
+        data: dict[str, float | str] = {
             "subject": self.subject,
             "predicate": self.predicate,
             "object": self.object_,
             "confidence": self.confidence,
         }
+        if self.source_url:
+            data["source_url"] = self.source_url
+        if self.case_id:
+            data["case_id"] = self.case_id
+        return data
 
 
 class TripletExtractor:

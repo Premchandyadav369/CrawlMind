@@ -35,6 +35,7 @@ Thumbs.db
 .DS_Store
 
 # Runtime data
-data/
+data/*
+!data/osint_arsenal.json
 logs/
 tmp/

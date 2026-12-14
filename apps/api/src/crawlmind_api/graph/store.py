@@ -28,17 +28,22 @@ class KnowledgeGraphStore:
         triples: list[EntityTriple],
         persist: bool = True,
         sync_hydradb: bool = True,
+        namespace: str | None = None,
+        case_id: str = "",
     ) -> None:
         for t in triples:
             is_new_edge = not self.graph.has_edge(t.subject, t.object_)
             self.graph.add_node(t.subject, label=t.subject, type="Entity")
             self.graph.add_node(t.object_, label=t.object_, type="Concept")
-            self.graph.add_edge(
-                t.subject,
-                t.object_,
-                predicate=t.predicate,
-                confidence=t.confidence,
-            )
+            edge_attrs: dict[str, Any] = {
+                "predicate": t.predicate,
+                "confidence": t.confidence,
+            }
+            if t.source_url:
+                edge_attrs["source_url"] = t.source_url
+            if t.case_id or case_id:
+                edge_attrs["case_id"] = t.case_id or case_id
+            self.graph.add_edge(t.subject, t.object_, **edge_attrs)
             if is_new_edge:
                 metrics.knowledge_triples_total += 1
             if persist:
@@ -46,13 +51,33 @@ class KnowledgeGraphStore:
 
         if sync_hydradb and hydradb_client.enabled and triples:
             try:
-                self.hydradb_synced_count += hydradb_client.upsert_triples_sync(triples)
+                if namespace is None and not case_id:
+                    self.hydradb_synced_count += hydradb_client.upsert_triples_sync(triples)
+                else:
+                    self.hydradb_synced_count += hydradb_client.upsert_triples_sync(
+                        triples, namespace=namespace, case_id=case_id
+                    )
             except (HydraDBError, httpx.HTTPError) as exc:
                 logger.warning(f"HydraDB write-through skipped (local cache intact): {exc}")
 
-    def ingest_text(self, text: str, persist: bool = True) -> int:
+    def ingest_text(
+        self,
+        text: str,
+        persist: bool = True,
+        source_url: str = "",
+        namespace: str | None = None,
+        case_id: str = "",
+    ) -> int:
         triples = triplet_extractor.extract_triples(text)
-        self.add_triples(triples, persist=persist)
+        if source_url or case_id:
+            for t in triples:
+                if source_url:
+                    t.source_url = source_url
+                if case_id:
+                    t.case_id = case_id
+        self.add_triples(
+            triples, persist=persist, namespace=namespace, case_id=case_id
+        )
         return len(triples)
 
     def load_from_storage(self) -> int:
@@ -81,7 +106,7 @@ class KnowledgeGraphStore:
             logger.warning(f"Could not hydrate graph from HydraDB on startup: {exc}")
             return 0
 
-    def sync_to_hydradb(self) -> int:
+    def sync_to_hydradb(self, namespace: str | None = None) -> int:
         """Pushes all local in-memory triples to HydraDB using two-phase OpenCypher batching."""
         all_triples = [
             EntityTriple(
@@ -89,12 +114,18 @@ class KnowledgeGraphStore:
                 predicate=str(data.get("predicate", "related_to")),
                 object_=str(v),
                 confidence=float(data.get("confidence", 0.85)),
+                source_url=str(data.get("source_url", "")),
+                case_id=str(data.get("case_id", "")),
             )
             for u, v, data in self.graph.edges(data=True)
         ]
         if not all_triples:
             return 0
-        count = hydradb_client.upsert_triples_sync(all_triples)
+        count = (
+            hydradb_client.upsert_triples_sync(all_triples)
+            if namespace is None
+            else hydradb_client.upsert_triples_sync(all_triples, namespace=namespace)
+        )
         self.hydradb_synced_count += count
         return count
 

@@ -23,6 +23,7 @@ class IngestTextRequest(BaseModel):
 class HydraQueryRequest(BaseModel):
     query: str
     parameters: dict[str, Any] | None = None
+    namespace: str | None = None
 
 
 @router.get("/export")
@@ -43,9 +44,24 @@ async def get_graph_pagerank():
 async def find_entity_path(
     source: str = Query(..., description="Source entity name"),
     target: str = Query(..., description="Target entity name"),
+    namespace: str | None = Query(default=None, description="Optional HydraDB X-Graph-Namespace"),
 ):
     """Finds the shortest topological relation path connecting two entities."""
-    return graph_analytics_engine.find_entity_path(source, target)
+    return (
+        graph_analytics_engine.find_entity_path(source, target)
+        if namespace is None
+        else graph_analytics_engine.find_entity_path(source, target, namespace=namespace)
+    )
+
+
+@router.get("/neighbors")
+async def get_entity_neighbors(
+    entity: str = Query(..., description="Entity name to inspect"),
+    limit: int = Query(default=12, ge=1, le=100),
+    namespace: str | None = Query(default=None, description="Optional HydraDB X-Graph-Namespace"),
+):
+    """Returns 1-hop neighborhood relations and degree metrics via HydraDB or local NetworkX."""
+    return graph_analytics_engine.get_entity_neighbors(entity, limit=limit, namespace=namespace)
 
 
 @router.post("/ingest")
@@ -68,7 +84,10 @@ async def get_hydradb_status():
 
 
 @router.post("/hydradb/sync")
-async def sync_graph_to_hydradb(api_key: str = Depends(verify_api_key)):
+async def sync_graph_to_hydradb(
+    namespace: str | None = Query(default=None, description="Optional HydraDB X-Graph-Namespace"),
+    api_key: str = Depends(verify_api_key),
+):
     """Synchronizes all local knowledge graph triples into HydraDB via OpenCypher batching."""
     if not hydradb_client.enabled:
         raise HTTPException(
@@ -76,15 +95,41 @@ async def sync_graph_to_hydradb(api_key: str = Depends(verify_api_key)):
             detail="HydraDB integration is disabled. Set HYDRADB_ENABLED=true to enable sync.",
         )
     try:
-        synced = knowledge_graph_store.sync_to_hydradb()
+        synced = knowledge_graph_store.sync_to_hydradb(namespace=namespace)
     except (HydraDBError, httpx.HTTPError) as exc:
         raise HTTPException(status_code=502, detail=f"HydraDB sync failed: {exc!s}") from exc
 
     return {
         "message": f"Synchronized {synced} triples into HydraDB.",
         "synced_triples": synced,
+        "namespace": namespace or hydradb_client._headers().get("X-Graph-Namespace"),
         "graph_id": hydradb_client.enabled,
     }
+
+
+@router.get("/hydradb/prefix")
+async def prefix_search_hydradb_entities(
+    prefix: str = Query(..., min_length=1, description="Entity name prefix (STARTS WITH)"),
+    limit: int = Query(default=10, ge=1, le=50),
+    namespace: str | None = Query(default=None),
+):
+    """Searches entities in HydraDB using STARTS WITH prefix matching (or local graph fallback)."""
+    if hydradb_client.enabled:
+        try:
+            matches = hydradb_client.search_entities_prefix_sync(
+                prefix, limit=limit, namespace=namespace
+            )
+            return {"prefix": prefix, "matches": matches, "engine": "hydradb-opencypher"}
+        except (HydraDBError, httpx.HTTPError) as exc:
+            raise HTTPException(status_code=502, detail=f"HydraDB prefix search failed: {exc!s}") from exc
+
+    low = prefix.strip().lower()
+    local_matches = [
+        {"name": str(n), "kind": str(data.get("type", "Entity"))}
+        for n, data in knowledge_graph_store.graph.nodes(data=True)
+        if str(n).lower().startswith(low)
+    ][:limit]
+    return {"prefix": prefix, "matches": local_matches, "engine": "networkx-fallback"}
 
 
 @router.post("/hydradb/query")
@@ -98,6 +143,8 @@ async def run_hydradb_opencypher(
             detail="HydraDB integration is disabled. Set HYDRADB_ENABLED=true to enable OpenCypher execution.",
         )
     try:
-        return await hydradb_client.execute_async(payload.query, payload.parameters)
+        return await hydradb_client.execute_async(
+            payload.query, payload.parameters, namespace=payload.namespace
+        )
     except (HydraDBError, httpx.HTTPError) as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc

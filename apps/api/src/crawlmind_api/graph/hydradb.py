@@ -6,6 +6,7 @@ two-phase idempotent batch writes, and native GraphBLAS shortest-path procedures
 
 import hashlib
 import logging
+import re
 from typing import Any
 
 import httpx
@@ -20,6 +21,13 @@ HYDRADB_BATCH_LIMIT = 1000  # Admission control caps batches at 1024 items
 
 class HydraDBError(Exception):
     """Raised when HydraDB rejects a query or returns a non-envelope failure."""
+
+
+def sanitize_namespace(namespace: str | None) -> str:
+    """Normalizes a tenant or detective case namespace into a HydraDB-safe identifier."""
+    raw = (namespace or settings.HYDRADB_NAMESPACE or "default").strip()
+    cleaned = re.sub(r"[^a-zA-Z0-9._-]", "-", raw).strip("-")
+    return cleaned[:96] or "default"
 
 
 def entity_vertex_id(entity_name: str) -> int:
@@ -56,12 +64,22 @@ class HydraDBClient:
         base = settings.HYDRADB_URL.rstrip("/")
         return f"{base}/v1/graphs/{settings.HYDRADB_GRAPH_ID}/query"
 
-    def _headers(self) -> dict[str, str]:
+    def _headers(self, namespace: str | None = None) -> dict[str, str]:
         return {
             "Authorization": f"Bearer {settings.HYDRADB_TOKEN}",
-            "X-Graph-Namespace": settings.HYDRADB_NAMESPACE,
+            "X-Graph-Namespace": sanitize_namespace(namespace),
             "Content-Type": "application/json",
         }
+
+    def _run_sync_with_optional_ns(
+        self,
+        query: str,
+        parameters: dict[str, Any] | None = None,
+        namespace: str | None = None,
+    ) -> dict[str, Any]:
+        if namespace is None:
+            return self.execute_sync(query, parameters)
+        return self.execute_sync(query, parameters, namespace=namespace)
 
     def _parse_response(self, response: httpx.Response) -> dict[str, Any]:
         if response.status_code == 422:
@@ -99,20 +117,12 @@ class HydraDBClient:
             "bookmark": payload.get("bookmark"),
         }
 
-    def execute_sync(self, query: str, parameters: dict[str, Any] | None = None) -> dict[str, Any]:
-        body: dict[str, Any] = {
-            "cell_id": settings.HYDRADB_CELL_ID,
-            "query": query,
-        }
-        if parameters is not None:
-            body["parameters"] = parameters
-
-        with httpx.Client(timeout=settings.HYDRADB_TIMEOUT_SECONDS) as client:
-            resp = client.post(self._query_url(), headers=self._headers(), json=body)
-        return self._parse_response(resp)
-
-    async def execute_async(
-        self, query: str, parameters: dict[str, Any] | None = None
+    def execute_sync(
+        self,
+        query: str,
+        parameters: dict[str, Any] | None = None,
+        namespace: str | None = None,
+        query_id: str | None = None,
     ) -> dict[str, Any]:
         body: dict[str, Any] = {
             "cell_id": settings.HYDRADB_CELL_ID,
@@ -120,9 +130,35 @@ class HydraDBClient:
         }
         if parameters is not None:
             body["parameters"] = parameters
+        if query_id is not None:
+            body["query_id"] = query_id
+
+        with httpx.Client(timeout=settings.HYDRADB_TIMEOUT_SECONDS) as client:
+            resp = client.post(
+                self._query_url(), headers=self._headers(namespace), json=body
+            )
+        return self._parse_response(resp)
+
+    async def execute_async(
+        self,
+        query: str,
+        parameters: dict[str, Any] | None = None,
+        namespace: str | None = None,
+        query_id: str | None = None,
+    ) -> dict[str, Any]:
+        body: dict[str, Any] = {
+            "cell_id": settings.HYDRADB_CELL_ID,
+            "query": query,
+        }
+        if parameters is not None:
+            body["parameters"] = parameters
+        if query_id is not None:
+            body["query_id"] = query_id
 
         async with httpx.AsyncClient(timeout=settings.HYDRADB_TIMEOUT_SECONDS) as client:
-            resp = await client.post(self._query_url(), headers=self._headers(), json=body)
+            resp = await client.post(
+                self._query_url(), headers=self._headers(namespace), json=body
+            )
         return self._parse_response(resp)
 
     async def check_health_async(self) -> dict[str, Any]:
@@ -170,11 +206,16 @@ class HydraDBClient:
             "cell_id": settings.HYDRADB_CELL_ID,
         }
 
-    def upsert_triples_sync(self, triples: list[EntityTriple]) -> int:
+    def upsert_triples_sync(
+        self,
+        triples: list[EntityTriple],
+        namespace: str | None = None,
+        case_id: str = "",
+    ) -> int:
         """
         Two-phase idempotent write to HydraDB:
         1. UNWIND MERGE labeled node records (chunked <= 1000) so labels & properties exist first.
-        2. Idempotent MERGE edges carrying predicate + confidence (or bulk UNWIND CREATE > 100).
+        2. Idempotent MERGE edges carrying predicate, confidence & provenance (or bulk UNWIND CREATE > 100).
         """
         if not self.enabled or not triples:
             return 0
@@ -194,22 +235,30 @@ class HydraDBClient:
             "SET n:KnowledgeEntity, n.name = row.name, n.kind = row.kind"
         )
         for i in range(0, len(node_rows), HYDRADB_BATCH_LIMIT):
-            self.execute_sync(node_cypher, {"rows": node_rows[i : i + HYDRADB_BATCH_LIMIT]})
+            self._run_sync_with_optional_ns(
+                node_cypher,
+                {"rows": node_rows[i : i + HYDRADB_BATCH_LIMIT]},
+                namespace=namespace,
+            )
 
         if len(triples) <= 100:
             edge_cypher = (
                 "MERGE (a:KnowledgeEntity {id: $src})-[:LINKED_TO {predicate: $predicate, "
-                "confidence: $confidence}]->(b:KnowledgeEntity {id: $dst})"
+                "confidence: $confidence, source_url: $source_url, case_id: $case_id}]"
+                "->(b:KnowledgeEntity {id: $dst})"
             )
             for t in triples:
-                self.execute_sync(
+                self._run_sync_with_optional_ns(
                     edge_cypher,
                     {
                         "src": entity_vertex_id(t.subject),
                         "dst": entity_vertex_id(t.object_),
                         "predicate": t.predicate,
                         "confidence": float(t.confidence),
+                        "source_url": t.source_url or "",
+                        "case_id": t.case_id or case_id,
                     },
+                    namespace=namespace,
                 )
         else:
             edge_rows = [
@@ -220,13 +269,17 @@ class HydraDBClient:
                 "UNWIND $rows AS row CREATE (a {id: row.src})-[:LINKED_TO]->(b {id: row.dst})"
             )
             for i in range(0, len(edge_rows), HYDRADB_BATCH_LIMIT):
-                self.execute_sync(
-                    bulk_edge_cypher, {"rows": edge_rows[i : i + HYDRADB_BATCH_LIMIT]}
+                self._run_sync_with_optional_ns(
+                    bulk_edge_cypher,
+                    {"rows": edge_rows[i : i + HYDRADB_BATCH_LIMIT]},
+                    namespace=namespace,
                 )
 
         return len(triples)
 
-    def fetch_triples_sync(self, limit: int = 1000) -> list[EntityTriple]:
+    def fetch_triples_sync(
+        self, limit: int = 1000, namespace: str | None = None
+    ) -> list[EntityTriple]:
         """Reads labeled KnowledgeEntity relations from HydraDB."""
         if not self.enabled:
             return []
@@ -234,9 +287,10 @@ class HydraDBClient:
         cypher = (
             "MATCH (a:KnowledgeEntity)-[r:LINKED_TO]->(b:KnowledgeEntity) "
             "RETURN a.name AS source, r.predicate AS predicate, "
-            "r.confidence AS confidence, b.name AS target LIMIT $limit"
+            "r.confidence AS confidence, r.source_url AS source_url, "
+            "r.case_id AS case_id, b.name AS target LIMIT $limit"
         )
-        res = self.execute_sync(cypher, {"limit": limit})
+        res = self._run_sync_with_optional_ns(cypher, {"limit": limit}, namespace=namespace)
         triples: list[EntityTriple] = []
         for row in res["rows"]:
             src = row.get("source")
@@ -250,11 +304,15 @@ class HydraDBClient:
                         predicate=str(pred),
                         object_=tgt,
                         confidence=float(conf) if conf is not None else 0.85,
+                        source_url=str(row.get("source_url") or ""),
+                        case_id=str(row.get("case_id") or ""),
                     )
                 )
         return triples
 
-    def shortest_path_sync(self, source_entity: str, target_entity: str) -> dict[str, Any] | None:
+    def shortest_path_sync(
+        self, source_entity: str, target_entity: str, namespace: str | None = None
+    ) -> dict[str, Any] | None:
         """Executes HydraDB's GraphBLAS algo.SPpaths procedure between two entities."""
         if not self.enabled:
             return None
@@ -267,7 +325,9 @@ class HydraDBClient:
             "relDirection: 'both', maxLen: 6, pathCount: 1"
             "}) YIELD path RETURN path"
         )
-        res = self.execute_sync(cypher, {"src": src_id, "dst": dst_id})
+        res = self._run_sync_with_optional_ns(
+            cypher, {"src": src_id, "dst": dst_id}, namespace=namespace
+        )
         if not res["rows"]:
             return {
                 "found": False,
@@ -282,9 +342,10 @@ class HydraDBClient:
             node_ids = [src_id, dst_id]
 
         id_to_name = {src_id: source_entity, dst_id: target_entity}
-        name_res = self.execute_sync(
+        name_res = self._run_sync_with_optional_ns(
             "UNWIND $ids AS vid MATCH (n:KnowledgeEntity {id: vid}) RETURN n.id AS id, n.name AS name",
             {"ids": node_ids},
+            namespace=namespace,
         )
         for row in name_res["rows"]:
             if row.get("id") is not None and row.get("name"):
@@ -305,6 +366,67 @@ class HydraDBClient:
             "engine": "hydradb-graphblas",
         }
 
+    def entity_neighbors_sync(
+        self, entity_name: str, limit: int = 12, namespace: str | None = None
+    ) -> list[dict[str, Any]]:
+        """Fetches 1-hop neighborhood relations for an entity from HydraDB."""
+        if not self.enabled:
+            return []
+        vid = entity_vertex_id(entity_name)
+        cypher = (
+            "MATCH (a:KnowledgeEntity {id: $vid})-[r:LINKED_TO]-(b:KnowledgeEntity) "
+            "RETURN b.name AS neighbor, r.predicate AS predicate, r.confidence AS confidence, "
+            "r.source_url AS source_url LIMIT $limit"
+        )
+        res = self._run_sync_with_optional_ns(
+            cypher, {"vid": vid, "limit": limit}, namespace=namespace
+        )
+        neighbors: list[dict[str, Any]] = []
+        for row in res["rows"]:
+            name = row.get("neighbor")
+            if isinstance(name, str) and name:
+                neighbors.append(
+                    {
+                        "neighbor": name,
+                        "predicate": str(row.get("predicate") or "related_to"),
+                        "confidence": row.get("confidence"),
+                        "source_url": row.get("source_url") or "",
+                    }
+                )
+        return neighbors
+
+    def search_entities_prefix_sync(
+        self, prefix: str, limit: int = 10, namespace: str | None = None
+    ) -> list[dict[str, Any]]:
+        """Prefix lookup using HydraDB's supported WHERE ... STARTS WITH clause."""
+        if not self.enabled or not prefix.strip():
+            return []
+        cypher = (
+            "MATCH (n:KnowledgeEntity) WHERE n.name STARTS WITH $prefix "
+            "RETURN n.id AS id, n.name AS name, n.kind AS kind LIMIT $limit"
+        )
+        res = self._run_sync_with_optional_ns(
+            cypher, {"prefix": prefix.strip(), "limit": limit}, namespace=namespace
+        )
+        return [row for row in res["rows"] if isinstance(row.get("name"), str)]
+
+    def entity_degree_sync(
+        self, entity_name: str, namespace: str | None = None
+    ) -> int | None:
+        """Calls HydraDB native algo.degree procedure for vertex degree telemetry."""
+        if not self.enabled:
+            return None
+        vid = entity_vertex_id(entity_name)
+        cypher = (
+            "CALL algo.degree({node: $vid, relTypes: ['LINKED_TO'], relDirection: 'both'}) "
+            "YIELD degree RETURN degree"
+        )
+        res = self._run_sync_with_optional_ns(cypher, {"vid": vid}, namespace=namespace)
+        if not res["rows"]:
+            return None
+        deg = res["rows"][0].get("degree")
+        return int(deg) if isinstance(deg, (int, float)) else None
+
     @staticmethod
     def _extract_vertex_ids_from_path(path_val: Any) -> list[int]:
         """Extracts ordered integer vertex IDs from HydraDB path cell payloads."""
@@ -321,13 +443,19 @@ class HydraDBClient:
                     ids.append(vid)
         return ids
 
-    def clear_graph_sync(self, entity_names: list[str]) -> int:
+    def clear_graph_sync(
+        self, entity_names: list[str], namespace: str | None = None
+    ) -> int:
         if not self.enabled or not entity_names:
             return 0
         rows = [{"id": entity_vertex_id(name)} for name in entity_names]
         cypher = "UNWIND $rows AS row MATCH (n {id: row.id}) DETACH DELETE n"
         for i in range(0, len(rows), HYDRADB_BATCH_LIMIT):
-            self.execute_sync(cypher, {"rows": rows[i : i + HYDRADB_BATCH_LIMIT]})
+            self._run_sync_with_optional_ns(
+                cypher,
+                {"rows": rows[i : i + HYDRADB_BATCH_LIMIT]},
+                namespace=namespace,
+            )
         return len(rows)
 
 

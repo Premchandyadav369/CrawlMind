@@ -51,11 +51,19 @@ class GraphAnalyticsEngine:
         return {node: round(score, 4) for node, score in rank.items()}
 
     @staticmethod
-    def find_entity_path(source_entity: str, target_entity: str) -> dict[str, Any]:
+    def find_entity_path(
+        source_entity: str, target_entity: str, namespace: str | None = None
+    ) -> dict[str, Any]:
         # Prefer HydraDB GraphBLAS algo.SPpaths when HydraDB is enabled and reachable
         if hydradb_client.enabled:
             try:
-                hydra_res = hydradb_client.shortest_path_sync(source_entity, target_entity)
+                hydra_res = (
+                    hydradb_client.shortest_path_sync(source_entity, target_entity)
+                    if namespace is None
+                    else hydradb_client.shortest_path_sync(
+                        source_entity, target_entity, namespace=namespace
+                    )
+                )
                 if hydra_res is not None:
                     return hydra_res
             except (HydraDBError, httpx.HTTPError) as exc:
@@ -102,6 +110,67 @@ class GraphAnalyticsEngine:
                 "path": [],
                 "engine": "networkx",
             }
+
+    @staticmethod
+    def get_entity_neighbors(
+        entity_name: str, limit: int = 12, namespace: str | None = None
+    ) -> dict[str, Any]:
+        """Retrieves 1-hop neighbors and degree metrics from HydraDB when enabled, else NetworkX."""
+        if hydradb_client.enabled:
+            try:
+                neighbors = (
+                    hydradb_client.entity_neighbors_sync(entity_name, limit=limit)
+                    if namespace is None
+                    else hydradb_client.entity_neighbors_sync(
+                        entity_name, limit=limit, namespace=namespace
+                    )
+                )
+                degree = (
+                    hydradb_client.entity_degree_sync(entity_name)
+                    if namespace is None
+                    else hydradb_client.entity_degree_sync(entity_name, namespace=namespace)
+                )
+                return {
+                    "entity": entity_name,
+                    "degree": degree if degree is not None else len(neighbors),
+                    "neighbors": neighbors,
+                    "engine": "hydradb-graphblas",
+                }
+            except (HydraDBError, httpx.HTTPError) as exc:
+                logger.warning(f"HydraDB neighbor lookup fell back to local NetworkX: {exc}")
+
+        graph = knowledge_graph_store.graph
+        if not graph.has_node(entity_name):
+            return {"entity": entity_name, "degree": 0, "neighbors": [], "engine": "networkx"}
+
+        neighbors_list: list[dict[str, Any]] = []
+        for nbr in list(graph.successors(entity_name))[:limit]:
+            data = graph.get_edge_data(entity_name, nbr) or {}
+            neighbors_list.append(
+                {
+                    "neighbor": nbr,
+                    "predicate": data.get("predicate", "related_to"),
+                    "confidence": data.get("confidence", 0.85),
+                    "direction": "outgoing",
+                }
+            )
+        remaining = max(0, limit - len(neighbors_list))
+        for nbr in list(graph.predecessors(entity_name))[:remaining]:
+            data = graph.get_edge_data(nbr, entity_name) or {}
+            neighbors_list.append(
+                {
+                    "neighbor": nbr,
+                    "predicate": data.get("predicate", "related_to"),
+                    "confidence": data.get("confidence", 0.85),
+                    "direction": "incoming",
+                }
+            )
+        return {
+            "entity": entity_name,
+            "degree": int(graph.degree(entity_name)),
+            "neighbors": neighbors_list,
+            "engine": "networkx",
+        }
 
 
 graph_analytics_engine = GraphAnalyticsEngine()
