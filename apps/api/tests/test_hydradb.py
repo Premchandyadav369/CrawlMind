@@ -103,3 +103,67 @@ def test_hydradb_status_and_sync_endpoints(monkeypatch):
 
         sync_resp = client.post("/api/v1/graph/hydradb/sync")
         assert sync_resp.status_code == 503
+
+        nbr_resp = client.get("/api/v1/graph/neighbors", params={"entity": "CrawlMind"})
+        assert nbr_resp.status_code == 200
+        assert nbr_resp.json()["entity"] == "CrawlMind"
+
+        prefix_resp = client.get("/api/v1/graph/hydradb/prefix", params={"prefix": "Crawl"})
+        assert prefix_resp.status_code == 200
+        assert prefix_resp.json()["engine"] == "networkx-fallback"
+
+
+def test_hydradb_namespace_isolation_neighbors_degree_and_prefix(monkeypatch):
+    monkeypatch.setattr(settings, "HYDRADB_ENABLED", True)
+    seen_namespaces: list[str | None] = []
+
+    def fake_execute(
+        query: str,
+        parameters: dict | None = None,
+        namespace: str | None = None,
+        query_id: str | None = None,
+    ):
+        seen_namespaces.append(namespace)
+        if "algo.degree" in query:
+            return {"rows": [{"degree": 7}]}
+        if "RETURN b.name AS neighbor" in query:
+            return {
+                "rows": [
+                    {
+                        "neighbor": "FastAPI",
+                        "predicate": "uses",
+                        "confidence": 0.9,
+                        "source_url": "https://crawlmind.io",
+                    }
+                ]
+            }
+        if "STARTS WITH $prefix" in query:
+            return {"rows": [{"id": 10, "name": "CrawlMind", "kind": "Entity"}]}
+        return {"rows": []}
+
+    with patch.object(hydradb_client, "execute_sync", side_effect=fake_execute):
+        hydradb_client.upsert_triples_sync(
+            [
+                EntityTriple(
+                    "CrawlMind",
+                    "uses",
+                    "FastAPI",
+                    source_url="https://crawlmind.io",
+                    case_id="case_abc123",
+                )
+            ],
+            namespace="detective-case_abc123",
+            case_id="case_abc123",
+        )
+        nbrs = graph_analytics_engine.get_entity_neighbors(
+            "CrawlMind", namespace="detective-case_abc123"
+        )
+        matches = hydradb_client.search_entities_prefix_sync(
+            "Crawl", namespace="detective-case_abc123"
+        )
+
+    assert all(ns == "detective-case_abc123" for ns in seen_namespaces)
+    assert nbrs["engine"] == "hydradb-graphblas"
+    assert nbrs["degree"] == 7
+    assert nbrs["neighbors"][0]["neighbor"] == "FastAPI"
+    assert matches[0]["name"] == "CrawlMind"
