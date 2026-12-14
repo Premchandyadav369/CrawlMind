@@ -12,6 +12,16 @@ from typing import Any
 
 import httpx
 
+from crawlmind_api.agent.detective import detective_engine
+from crawlmind_api.agent.identity_osint import (
+    EMAIL_RE,
+    run_identity_pivot,
+    scan_email,
+    scan_username,
+)
+from crawlmind_api.agent.osint_arsenal import search_arsenal
+from crawlmind_api.agent.osint_correlator import correlate_osint_findings
+from crawlmind_api.agent.osint_tools import run_domain_recon
 from crawlmind_api.agent.scheduler import research_scheduler
 from crawlmind_api.core.config import settings
 from crawlmind_api.core.security import SSRFValidationError, validate_url_safety
@@ -29,6 +39,11 @@ from crawlmind_api.rag.vector_store import vector_store
 logger = logging.getLogger("crawlmind.jarvis")
 
 URL_PATTERN = re.compile(r"https?://[^\s<>\"']+", re.IGNORECASE)
+INLINE_EMAIL_PATTERN = re.compile(r"\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b")
+HANDLE_CMD_PATTERN = re.compile(
+    r"(?:username|handle|user-scanner|user\s+scanner|profile\s+scan|pivot)\s+@?([A-Za-z0-9._-]{2,40})",
+    re.IGNORECASE,
+)
 
 
 class JarvisExecutionStep:
@@ -103,6 +118,7 @@ class JarvisOrchestrator:
                 "failed_jobs": failed_jobs,
                 "tenants_count": len(workspace_manager.tenants),
                 "active_schedules": len(active_schedules),
+                "detective_cases": len(detective_engine.cases),
             },
             "top_entities": [{"entity": k, "pagerank": v} for k, v in top_entities],
             "topic_distribution": [{"topic": c["topic"], "count": c["count"]} for c in clusters],
@@ -204,27 +220,90 @@ class JarvisOrchestrator:
             session["last_url"] = target_url
 
         # 1. Determine Intent(s)
-        wants_crawl = any(k in lower for k in ("crawl", "scrape", "fetch", "index")) and bool(
-            found_urls or ("it" in lower and target_url)
+        cypher_match = re.match(r"^(?:cypher|gql)\s*:\s*(.+)$", cleaned, re.IGNORECASE | re.DOTALL)
+        found_emails = INLINE_EMAIL_PATTERN.findall(cleaned)
+        target_email = found_emails[0] if found_emails and EMAIL_RE.match(found_emails[0]) else None
+        handle_match = HANDLE_CMD_PATTERN.search(cleaned)
+        target_handle = handle_match.group(1) if handle_match else None
+
+        wants_cypher = bool(cypher_match)
+        wants_arsenal = any(k in lower for k in ("arsenal", "osint tool", "osint catalog", "recommend tool"))
+        wants_identity_pivot = bool(("pivot" in lower) and (target_email or target_handle))
+        wants_email_scan = bool(
+            target_email
+            and any(k in lower for k in ("email", "holehe", "scan", "check", "footprint", "account", "lookup"))
+            and not wants_identity_pivot
+        )
+        wants_username_scan = bool(
+            target_handle
+            and any(k in lower for k in ("username", "handle", "user-scanner", "user scanner", "profile scan"))
+            and not wants_identity_pivot
+            and not wants_email_scan
+        )
+        wants_detective = bool(
+            any(k in lower for k in ("investigate", "detective", "dossier", "case on"))
+            and target_url
+        )
+        wants_recon = bool(
+            any(
+                k in lower
+                for k in (
+                    "recon",
+                    "osint",
+                    "tls",
+                    "ssl",
+                    "dns",
+                    "headers",
+                    "attack surface",
+                    "hidden routes",
+                    "subdomain",
+                    "crt.sh",
+                    "cve",
+                    "ports",
+                    "internetdb",
+                    "rdap",
+                    "whois",
+                    "wayback",
+                    "security.txt",
+                    "spf",
+                    "dmarc",
+                )
+            )
+            and target_url
+        )
+        wants_unrestricted = any(
+            k in lower for k in ("unrestricted", "non-compliant", "non compliance", "bypass robots", "no-robots")
+        )
+        wants_crawl = (
+            any(k in lower for k in ("crawl", "scrape", "fetch", "index", "deep scan"))
+            and bool(found_urls or ("it" in lower and target_url))
+            and not wants_detective
         )
         wants_audit = any(k in lower for k in ("audit", "robots", "ssrf", "legal", "compliance"))
         wants_schedule = "schedule" in lower and bool(target_url)
+        wants_neighbors = any(
+            k in lower for k in ("neighbors of", "connections of", "connected to", "around ")
+        )
         wants_graph_path = any(
             k in lower for k in ("path", "connect", "link between", "related to")
         )
-        wants_hydradb = "hydradb" in lower
+        wants_hydradb = "hydradb" in lower or wants_cypher
         wants_status = any(
             k in lower for k in ("status", "brief", "health", "metrics", "telemetry", "cluster")
         )
 
         # Step A: SSRF & Compliance Pre-Flight when URL-centric action is requested
-        if (wants_crawl or wants_audit) and target_url:
+        if (wants_crawl or wants_audit or wants_recon or wants_detective) and target_url:
             t0 = time.perf_counter()
             try:
                 safe_url = validate_url_safety(target_url)
-                robots_res = await robots_cache.is_allowed_async(safe_url)
-                status_str = "PASSED" if robots_res.allowed else "BLOCKED"
-                detail = f"SSRF cleared; robots.txt={status_str} ({robots_res.reason})"
+                if wants_unrestricted or wants_detective:
+                    detail = "SSRF cleared; robots.txt bypassed (Unrestricted/Detective demonstration mode)"
+                    status_str = "BYPASSED"
+                else:
+                    robots_res = await robots_cache.is_allowed_async(safe_url)
+                    status_str = "PASSED" if robots_res.allowed else "BLOCKED"
+                    detail = f"SSRF cleared; robots.txt={status_str} ({robots_res.reason})"
                 trace.append(
                     JarvisExecutionStep(
                         len(trace) + 1,
@@ -258,6 +337,214 @@ class JarvisOrchestrator:
                     "actions_taken": ["Blocked unsafe URL"],
                 }
 
+        # Step A2: Passive OSINT Recon Tool (DNS, TLS cert, robots disallowed routes, header grade)
+        if wants_recon and target_url and execute_actions:
+            t0 = time.perf_counter()
+            try:
+                recon = await run_domain_recon(target_url)
+                sec = recon.get("security_posture") or {}
+                dns_tls = recon.get("dns_tls") or {}
+                disallowed = (recon.get("robots_intelligence") or {}).get("disallowed_paths", [])
+                ct_subs = recon.get("ct_subdomains") or []
+                idb = recon.get("shodan_internetdb") or []
+                wayback = recon.get("wayback_snapshots") or []
+                rdap = recon.get("rdap") or {}
+                open_ports = [p for row in idb for p in (row.get("ports") or [])]
+                cves = [v for row in idb for v in (row.get("vulns") or [])]
+                corrs = correlate_osint_findings(recon_reports=[recon])
+                high_risks = [c["headline"] for c in corrs if c.get("risk") in ("HIGH", "MEDIUM")]
+                detail = (
+                    f"OSINT recon for {recon.get('domain')}: IPs={dns_tls.get('ips') or []}, "
+                    f"subdomains={len(ct_subs)}, ports={open_ports[:8]}, cves={len(cves)}, "
+                    f"registrar={rdap.get('registrar') or 'N/A'}, wayback={len(wayback)}, "
+                    f"grade={sec.get('grade', 'N/A')}, robots_disallowed={len(disallowed)}"
+                )
+                if high_risks:
+                    detail += f" | Correlations: {'; '.join(high_risks[:2])}"
+                trace.append(
+                    JarvisExecutionStep(
+                        len(trace) + 1,
+                        "osint_domain_recon",
+                        "COMPLETED",
+                        (time.perf_counter() - t0) * 1000,
+                        detail,
+                    )
+                )
+                context_lines.append(detail)
+                actions_taken.append(f"Ran OSINT recon on {recon.get('domain')}")
+            except (SSRFValidationError, OSError, ValueError) as exc:
+                trace.append(
+                    JarvisExecutionStep(
+                        len(trace) + 1,
+                        "osint_domain_recon",
+                        "ERROR",
+                        (time.perf_counter() - t0) * 1000,
+                        str(exc),
+                    )
+                )
+
+        # Step A3: Launch Isolated Detective Case directly from J.A.R.V.I.S.
+        if wants_detective and target_url and execute_actions:
+            t0 = time.perf_counter()
+            case = await detective_engine.start_case(
+                title=f"JARVIS Case: {target_url[:48]}",
+                target_urls=[target_url],
+                notes=cleaned,
+                follow_external_links=True,
+                ignore_robots=True,
+                run_recon=True,
+                max_depth=2,
+                max_pages=10,
+                run_sync=True,
+            )
+            dossier = case.build_separated_dossier()
+            b = dossier["buckets"]
+            corrs = (b.get("osint") or {}).get("correlations") or []
+            detail = (
+                f"Case {case.case_id} ({case.hydradb_namespace}): "
+                f"{len(b['domains']['items'])} domains, {len(b['entities']['unique_entities'])} entities, "
+                f"{len(b['contacts']['emails'])} emails, {len(b['osint']['ioc_findings'])} IOCs, "
+                f"{len(corrs)} correlated risk finding(s)"
+            )
+            trace.append(
+                JarvisExecutionStep(
+                    len(trace) + 1,
+                    "detective_case_launch",
+                    "COMPLETED",
+                    (time.perf_counter() - t0) * 1000,
+                    detail,
+                )
+            )
+            context_lines.append(detail)
+            actions_taken.append(f"Opened detective case {case.case_id}")
+
+        # Step A4: Holehe / User-Scanner Email Footprint, Username Scan, Identity Pivot & OSINT Arsenal
+        if wants_identity_pivot and execute_actions:
+            t0 = time.perf_counter()
+            seed_target = target_email or target_handle or ""
+            try:
+                piv = await run_identity_pivot(seed_target, sync_to_graph=True)
+                prim = piv["primary"]
+                found_label = (
+                    f"{prim.get('registered_count', 0)} email hits"
+                    if piv["seed_type"] == "email"
+                    else f"{prim.get('found_count', 0)}/{prim.get('scanned_count', 0)} profiles"
+                )
+                detail = (
+                    f"Identity pivot on '{seed_target}' ({piv['seed_type']}): {found_label}, "
+                    f"{len(piv['secondary_pivots'])} secondary pivot(s), synced {piv['triples_added']} triples to HydraDB/Graph."
+                )
+                trace.append(
+                    JarvisExecutionStep(
+                        len(trace) + 1,
+                        "identity_pivot_osint",
+                        "COMPLETED",
+                        (time.perf_counter() - t0) * 1000,
+                        detail,
+                    )
+                )
+                context_lines.append(detail)
+                actions_taken.append(f"Executed identity pivot for {seed_target}")
+            except ValueError as exc:
+                trace.append(
+                    JarvisExecutionStep(
+                        len(trace) + 1,
+                        "identity_pivot_osint",
+                        "ERROR",
+                        (time.perf_counter() - t0) * 1000,
+                        str(exc),
+                    )
+                )
+
+        if wants_email_scan and target_email and execute_actions:
+            t0 = time.perf_counter()
+            try:
+                escan = await scan_email(target_email)
+                hits = [c["service"] for c in escan["checks"] if c.get("exists")]
+                handles = [h["handle"] for h in (escan.get("pivots") or {}).get("handles", [])]
+                detail = (
+                    f"Email OSINT for '{target_email}' ({escan['mail_provider']}, disposable={escan['is_disposable']}): "
+                    f"{escan['registered_count']} registered hit(s) ({', '.join(hits) or 'none public'}), "
+                    f"pivot handles={handles}"
+                )
+                trace.append(
+                    JarvisExecutionStep(
+                        len(trace) + 1,
+                        "holehe_email_osint",
+                        "COMPLETED",
+                        (time.perf_counter() - t0) * 1000,
+                        detail,
+                    )
+                )
+                context_lines.append(detail)
+                actions_taken.append(f"Scanned email footprint for {target_email}")
+            except ValueError as exc:
+                trace.append(
+                    JarvisExecutionStep(
+                        len(trace) + 1,
+                        "holehe_email_osint",
+                        "ERROR",
+                        (time.perf_counter() - t0) * 1000,
+                        str(exc),
+                    )
+                )
+
+        if wants_username_scan and target_handle and execute_actions:
+            t0 = time.perf_counter()
+            try:
+                uscan = await scan_username(target_handle)
+                sites = [p["site"] for p in uscan["found_profiles"]]
+                detail = (
+                    f"User-Scanner for '@{target_handle}': found {uscan['found_count']}/{uscan['scanned_count']} profiles "
+                    f"({', '.join(sites[:8]) or 'none matched'})"
+                )
+                trace.append(
+                    JarvisExecutionStep(
+                        len(trace) + 1,
+                        "user_scanner_osint",
+                        "COMPLETED",
+                        (time.perf_counter() - t0) * 1000,
+                        detail,
+                    )
+                )
+                context_lines.append(detail)
+                actions_taken.append(f"Scanned username @{target_handle}")
+            except ValueError as exc:
+                trace.append(
+                    JarvisExecutionStep(
+                        len(trace) + 1,
+                        "user_scanner_osint",
+                        "ERROR",
+                        (time.perf_counter() - t0) * 1000,
+                        str(exc),
+                    )
+                )
+
+        if wants_arsenal:
+            t0 = time.perf_counter()
+            topic = re.sub(
+                r"\b(arsenal|osint|tools?|recommend|for|show|search|find|in|the)\b",
+                "",
+                lower,
+            ).strip()
+            cat_res = search_arsenal(query=topic, limit=6)
+            tool_names = [f"{t['name']} ({t['category']})" for t in cat_res["tools"]]
+            detail = (
+                f"OSINT Arsenal ({cat_res['total_catalog_tools']} tools): top matches "
+                + (", ".join(tool_names) if tool_names else "no exact match")
+            )
+            trace.append(
+                JarvisExecutionStep(
+                    len(trace) + 1,
+                    "osint_arsenal_lookup",
+                    "COMPLETED",
+                    (time.perf_counter() - t0) * 1000,
+                    detail,
+                )
+            )
+            context_lines.append(detail)
+            actions_taken.append("Queried Awesome OSINT Arsenal catalog")
+
         # Step B: Schedule creation
         if wants_schedule and target_url and execute_actions:
             t0 = time.perf_counter()
@@ -282,16 +569,23 @@ class JarvisOrchestrator:
             context_lines.append(detail)
             actions_taken.append(f"Scheduled recurring crawl {job.job_id}")
 
-        # Step C: Execute synchronous mini-crawl if explicitly asked
+        # Step C: Execute synchronous mini-crawl (Compliance or Unrestricted demo mode)
         if wants_crawl and target_url and execute_actions:
             t0 = time.perf_counter()
+            crawl_mode = "UNRESTRICTED" if wants_unrestricted else "COMPLIANCE"
             job_id = await crawl_engine.start_job(
-                seed_urls=[target_url], max_depth=1, max_pages=5, run_sync=True
+                seed_urls=[target_url],
+                max_depth=2 if wants_unrestricted else 1,
+                max_pages=10 if wants_unrestricted else 5,
+                run_sync=True,
+                mode=crawl_mode,
+                follow_external_links=wants_unrestricted,
+                ignore_robots=wants_unrestricted,
             )
             job_obj = crawl_engine.get_job(job_id)
             if job_obj:
                 detail = (
-                    f"Job {job_id} {job_obj.status}: crawled {job_obj.pages_crawled} page(s), "
+                    f"Job {job_id} [{job_obj.mode}] {job_obj.status}: crawled {job_obj.pages_crawled} page(s), "
                     f"indexed {job_obj.chunks_indexed} chunk(s), extracted {job_obj.triples_extracted} triple(s)"
                 )
                 trace.append(
@@ -304,9 +598,37 @@ class JarvisOrchestrator:
                     )
                 )
                 context_lines.append(detail)
-                actions_taken.append(f"Crawled and indexed {target_url} ({job_id})")
+                actions_taken.append(f"Crawled ({crawl_mode}) and indexed {target_url} ({job_id})")
 
-        # Step D: Graph Path & Centrality Analysis
+        # Step D: Graph Path, Neighbor Expansion & Centrality Analysis
+        if wants_neighbors:
+            t0 = time.perf_counter()
+            nodes = list(knowledge_graph_store.graph.nodes())
+            matched_nodes = sorted(
+                (n for n in nodes if str(n).lower() in lower),
+                key=lambda n: lower.find(str(n).lower()),
+            )
+            if matched_nodes:
+                nbr_res = graph_analytics_engine.get_entity_neighbors(matched_nodes[0], limit=8)
+                nbr_summary = ", ".join(
+                    f"{n['predicate']} -> {n['neighbor']}" for n in nbr_res["neighbors"][:6]
+                )
+                detail = (
+                    f"Entity '{matched_nodes[0]}' (degree={nbr_res['degree']}, engine={nbr_res['engine']}): "
+                    f"{nbr_summary or 'no edges recorded'}"
+                )
+                trace.append(
+                    JarvisExecutionStep(
+                        len(trace) + 1,
+                        "graph_neighbor_expansion",
+                        "COMPLETED",
+                        (time.perf_counter() - t0) * 1000,
+                        detail,
+                    )
+                )
+                context_lines.append(detail)
+                actions_taken.append(f"Expanded neighborhood for {matched_nodes[0]}")
+
         if wants_graph_path:
             t0 = time.perf_counter()
             nodes = list(knowledge_graph_store.graph.nodes())
@@ -349,8 +671,32 @@ class JarvisOrchestrator:
                 )
                 context_lines.append(detail)
 
-        # Step D2: HydraDB Status / Sync
-        if wants_hydradb:
+        # Step D2: HydraDB Cypher / Status / Sync
+        if wants_cypher and cypher_match and execute_actions:
+            t0 = time.perf_counter()
+            raw_cypher = cypher_match.group(1).strip()
+            if not hydradb_client.enabled:
+                detail = "HydraDB direct OpenCypher skipped: set HYDRADB_ENABLED=true to enable execution."
+                status_flag = "SKIPPED"
+            else:
+                try:
+                    qres = await hydradb_client.execute_async(raw_cypher)
+                    detail = f"HydraDB returned {len(qres['rows'])} row(s): {qres['rows'][:5]}"
+                    status_flag = "COMPLETED"
+                except (HydraDBError, httpx.HTTPError) as exc:
+                    detail = f"HydraDB query error: {exc!s}"
+                    status_flag = "ERROR"
+            trace.append(
+                JarvisExecutionStep(
+                    len(trace) + 1,
+                    "hydradb_cypher_exec",
+                    status_flag,
+                    (time.perf_counter() - t0) * 1000,
+                    detail,
+                )
+            )
+            context_lines.append(detail)
+        elif wants_hydradb:
             t0 = time.perf_counter()
             if "sync" in lower and hydradb_client.enabled and execute_actions:
                 try:
@@ -417,6 +763,10 @@ class JarvisOrchestrator:
             session["last_topic"] = search_query
             t0 = time.perf_counter()
             hits = hybrid_search_engine.hybrid_search(query=search_query, top_k=4, alpha=0.5)
+            matched_entities: list[str] = []
+            graph_nodes_lower = {
+                str(n).lower(): str(n) for n in knowledge_graph_store.graph.nodes()
+            }
             for idx, h in enumerate(hits, 1):
                 snippet = str(h.get("text", ""))[:200]
                 citations.append(
@@ -429,6 +779,24 @@ class JarvisOrchestrator:
                     }
                 )
                 context_lines.append(f"[{idx}] {h.get('title')}: {snippet}")
+                lower_chunk = f"{h.get('title', '')} {snippet}".lower()
+                for n_low, n_orig in graph_nodes_lower.items():
+                    if n_low in lower_chunk and n_orig not in matched_entities:
+                        matched_entities.append(n_orig)
+                        if len(matched_entities) >= 3:
+                            break
+
+            if matched_entities:
+                graph_ctx_bits: list[str] = []
+                for ent in matched_entities[:2]:
+                    nbrs = graph_analytics_engine.get_entity_neighbors(ent, limit=3).get(
+                        "neighbors", []
+                    )
+                    if nbrs:
+                        links_txt = ", ".join(f"{x['predicate']} {x['neighbor']}" for x in nbrs)
+                        graph_ctx_bits.append(f"{ent} ({links_txt})")
+                if graph_ctx_bits:
+                    context_lines.append("Graph context: " + "; ".join(graph_ctx_bits))
 
             trace.append(
                 JarvisExecutionStep(
@@ -436,7 +804,7 @@ class JarvisOrchestrator:
                     "hybrid_rag_search",
                     "COMPLETED",
                     (time.perf_counter() - t0) * 1000,
-                    f"Retrieved {len(hits)} ranked document chunks via RRF",
+                    f"Retrieved {len(hits)} ranked document chunks via RRF (+ {len(matched_entities)} linked graph entities)",
                 )
             )
 
@@ -450,9 +818,16 @@ class JarvisOrchestrator:
             if (
                 citations
                 and not wants_crawl
+                and not wants_detective
+                and not wants_recon
+                and not wants_identity_pivot
+                and not wants_email_scan
+                and not wants_username_scan
+                and not wants_arsenal
                 and not wants_audit
                 and not wants_status
                 and not wants_graph_path
+                and not wants_neighbors
                 and not wants_hydradb
             ):
                 joined_snippets = " ".join(c["snippet"] for c in citations)
@@ -490,12 +865,26 @@ class JarvisOrchestrator:
         return {
             "session_id": sid,
             "intent": (
-                "CRAWL_AND_INDEX"
+                "IDENTITY_PIVOT"
+                if wants_identity_pivot
+                else "EMAIL_OSINT"
+                if wants_email_scan
+                else "USERNAME_OSINT"
+                if wants_username_scan
+                else "OSINT_ARSENAL"
+                if wants_arsenal
+                else "DETECTIVE_INVESTIGATION"
+                if wants_detective
+                else "OSINT_RECON"
+                if wants_recon
+                else "UNRESTRICTED_CRAWL"
+                if (wants_crawl and wants_unrestricted)
+                else "CRAWL_AND_INDEX"
                 if wants_crawl
                 else "LEGAL_AUDIT"
                 if wants_audit
                 else "GRAPH_ANALYTICS"
-                if wants_graph_path
+                if (wants_graph_path or wants_neighbors)
                 else "HYDRADB_ENGINE"
                 if wants_hydradb
                 else "SYSTEM_BRIEFING"
