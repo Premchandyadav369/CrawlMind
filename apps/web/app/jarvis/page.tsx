@@ -12,10 +12,10 @@ interface ChatMessage {
 }
 
 const QUICK_PROMPTS = [
-  'Show cluster status and telemetry briefing',
-  'Check HydraDB status and graph coordinates',
-  'Find relation path between CrawlMind and Docker',
-  'Summarize hybrid RAG architecture',
+  'Run OSINT recon on https://example.com',
+  'Scan username torvalds',
+  'Recommend OSINT arsenal tools for email',
+  'Find neighbors of CrawlMind and check HydraDB',
 ];
 
 export default function JarvisPage() {
@@ -84,10 +84,10 @@ export default function JarvisPage() {
       <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4 border-b border-[#ededed]/[0.08] pb-6">
         <div>
           <h1 className="text-2xl font-medium tracking-tight text-[#ededed]">
-            J.A.R.V.I.S. intelligence core
+            J.A.R.V.I.S. AI investigator
           </h1>
           <p className="text-sm text-[#a1a1a6] mt-1">
-            Natural-language multi-tool orchestration across SSRF auditing, live crawling, Hybrid RAG, and graph traversal
+            Ask in plain English to inspect any website, scan usernames or emails, run open demo crawls, or trace links in HydraDB
           </p>
         </div>
 

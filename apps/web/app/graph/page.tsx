@@ -4,6 +4,7 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import { AlertCircle, Database, Network, RefreshCw, Route } from 'lucide-react';
 import {
   apiFetch,
+  type EntityNeighborsResponse,
   type GraphExportResponse,
   type GraphPathResponse,
   type HydraDBStatusResponse,
@@ -25,6 +26,7 @@ export default function GraphPage() {
   const [sourceNode, setSourceNode] = useState('');
   const [targetNode, setTargetNode] = useState('');
   const [pathResult, setPathResult] = useState<GraphPathResponse | null>(null);
+  const [selectedNeighbors, setSelectedNeighbors] = useState<EntityNeighborsResponse | null>(null);
 
   // Manual text ingest
   const [ingestText, setIngestText] = useState('');
@@ -41,8 +43,9 @@ export default function GraphPage() {
       setPagerank(rankData.pagerank || {});
       setHydraStatus(hydraData);
       if (graphData.nodes.length > 0) {
-        setSelectedNode((prev) => prev || graphData.nodes[0].id);
-        setSourceNode((prev) => prev || graphData.nodes[0].id);
+        const defaultNode = graphData.nodes[0].id;
+        setSelectedNode((prev) => prev || defaultNode);
+        setSourceNode((prev) => prev || defaultNode);
         setTargetNode((prev) => prev || graphData.nodes[Math.min(2, graphData.nodes.length - 1)].id);
       }
       setError(null);
@@ -54,6 +57,22 @@ export default function GraphPage() {
   useEffect(() => {
     loadGraph();
   }, [loadGraph]);
+
+  useEffect(() => {
+    if (!selectedNode) return;
+    let active = true;
+    const params = new URLSearchParams({ entity: selectedNode, limit: '8' });
+    apiFetch<EntityNeighborsResponse>(`/api/v1/graph/neighbors?${params.toString()}`)
+      .then((res) => {
+        if (active) setSelectedNeighbors(res);
+      })
+      .catch(() => {
+        if (active) setSelectedNeighbors(null);
+      });
+    return () => {
+      active = false;
+    };
+  }, [selectedNode]);
 
   // Compute deterministic circular/radial coordinates for SVG topology view
   const positionedNodes = useMemo(() => {
@@ -131,10 +150,10 @@ export default function GraphPage() {
       <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4 border-b border-[#ededed]/[0.08] pb-6">
         <div>
           <h1 className="text-2xl font-medium tracking-tight text-[#ededed]">
-            Knowledge graph topology
+            Connections &amp; Knowledge Graph
           </h1>
           <p className="text-sm text-[#a1a1a6] mt-1">
-            Interactive entity-relation network, PageRank centrality scores, and shortest-path traversal
+            Explore how people, companies, domains, and tools connect together—stored in HydraDB for fast path finding and 1-hop exploration
           </p>
         </div>
 
@@ -381,6 +400,31 @@ export default function GraphPage() {
                   <div className="text-[#e5a04d]">{pathResult.reason}</div>
                 )}
               </div>
+            )}
+          </section>
+
+          <section className="surface-card rounded-xl p-5 space-y-3" aria-labelledby="neighbors-heading">
+            <div className="flex items-center justify-between">
+              <h2 id="neighbors-heading" className="text-sm font-medium text-[#ededed]">
+                Connected neighbors (1-hop)
+              </h2>
+              {selectedNeighbors && (
+                <span className="text-[11px] font-mono text-[#85858b]">
+                  deg={selectedNeighbors.degree} · {selectedNeighbors.engine}
+                </span>
+              )}
+            </div>
+            {selectedNeighbors && selectedNeighbors.neighbors.length > 0 ? (
+              <ul className="space-y-1.5 text-xs">
+                {selectedNeighbors.neighbors.slice(0, 6).map((nbr, i) => (
+                  <li key={i} className="flex items-center justify-between gap-2 font-mono">
+                    <span className="text-[#3b82f6] truncate">{nbr.predicate}</span>
+                    <span className="text-[#ededed] truncate">{nbr.neighbor}</span>
+                  </li>
+                ))}
+              </ul>
+            ) : (
+              <p className="text-xs text-[#85858b]">Select a node on the canvas to inspect its edges.</p>
             )}
           </section>
 

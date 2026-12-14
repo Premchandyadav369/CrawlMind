@@ -65,10 +65,10 @@ export default function SearchPage() {
     <div className="space-y-8">
       <div className="border-b border-[#ededed]/[0.08] pb-6">
         <h1 className="text-2xl font-medium tracking-tight text-[#ededed]">
-          Hybrid RAG search
+          Smart document search
         </h1>
         <p className="text-sm text-[#a1a1a6] mt-1">
-          Reciprocal Rank Fusion (RRF) combining sparse BM25 keyword scoring with deterministic cosine vector similarity
+          Search across every crawled page using both exact words and AI concept similarity, then summarize any snippet in one click
         </p>
       </div>
 
@@ -104,7 +104,7 @@ export default function SearchPage() {
           <div className="flex flex-wrap items-center justify-between gap-4 pt-3 border-t border-[#ededed]/[0.08] text-xs text-[#a1a1a6]">
             <div className="flex items-center gap-3 w-full max-w-sm">
               <label htmlFor="alpha-slider" className="shrink-0">
-                Dense (0.0) / BM25 (1.0)
+                Search style: AI Meaning (0.0) &lt;-&gt; Exact Words (1.0)
               </label>
               <input
                 id="alpha-slider"

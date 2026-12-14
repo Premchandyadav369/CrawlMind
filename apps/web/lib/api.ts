@@ -42,6 +42,11 @@ export interface MetricsResponse {
 export interface CrawlJobSummary {
   job_id: string;
   status: string;
+  mode?: string;
+  follow_external_links?: boolean;
+  ignore_robots?: boolean;
+  skip_pii_redaction?: boolean;
+  namespace?: string | null;
   seed_urls: string[];
   max_depth: number;
   max_pages: number;
@@ -152,6 +157,19 @@ export interface GraphPathResponse {
   engine?: string;
 }
 
+export interface EntityNeighborsResponse {
+  entity: string;
+  degree: number;
+  neighbors: {
+    neighbor: string;
+    predicate: string;
+    confidence?: number;
+    direction?: string;
+    source_url?: string;
+  }[];
+  engine: string;
+}
+
 export interface WorkspaceTenant {
   tenant_id: string;
   name: string;
@@ -210,6 +228,96 @@ export interface JarvisCommandResponse {
   actions_taken: string[];
 }
 
+export interface ArsenalTool {
+  id: string;
+  name: string;
+  description: string;
+  category: string;
+  url: string;
+  method?: string;
+  tags?: string[];
+}
+
+export interface UsernameScanResponse {
+  target: string;
+  target_type: string;
+  scanned_count: number;
+  found_count: number;
+  permutations?: string[];
+  found_profiles: {
+    site: string;
+    category: string;
+    status: string;
+    confidence: string;
+    score?: number;
+    rating?: string;
+    url: string;
+    extra: Record<string, unknown>;
+  }[];
+  pivots: {
+    handles: { handle: string; via: string; field?: string }[];
+    emails: { email: string; via: string }[];
+    domains: { domain: string; via: string; url: string }[];
+  };
+  recommended_arsenal: ArsenalTool[];
+}
+
+export interface EmailScanResponse {
+  target: string;
+  target_type: string;
+  domain: string;
+  mail_provider: string;
+  is_disposable: boolean;
+  is_role_address: boolean;
+  registered_count: number;
+  checks: {
+    service: string;
+    exists: boolean;
+    url?: string | null;
+    source: string;
+    extra?: Record<string, unknown>;
+  }[];
+  pivots: {
+    handles: { handle: string; source: string; confidence?: string }[];
+    domains: string[];
+    emails: string[];
+  };
+  recommended_arsenal: ArsenalTool[];
+}
+
+export interface IdentityPivotResponse {
+  seed: string;
+  seed_type: string;
+  triples_added: number;
+  hydradb_namespace: string;
+  primary: UsernameScanResponse | EmailScanResponse;
+  secondary_pivots: (UsernameScanResponse | EmailScanResponse)[];
+}
+
+export interface CorrelationFinding {
+  rule_id: string;
+  risk: string;
+  headline: string;
+  explanation: string;
+  evidence: string[];
+  recommended_tools: string[];
+}
+
+export interface OsintArsenalResponse {
+  total_catalog_tools: number;
+  returned: number;
+  categories: { category: string; count: number }[];
+  tools: ArsenalTool[];
+  capabilities?: {
+    builtin_username_platforms: number;
+    builtin_email_checks: number;
+    external_plugins: {
+      holehe_installed: boolean;
+      user_scanner_installed: boolean;
+    };
+  };
+}
+
 export interface DetectiveCaseSummary {
   case_id: string;
   title: string;
@@ -222,6 +330,9 @@ export interface DetectiveCaseSummary {
   discovered_domains: number;
   follow_external_links: boolean;
   ignore_robots: boolean;
+  skip_pii_redaction?: boolean;
+  hydradb_namespace?: string;
+  hydradb_enabled?: boolean;
   max_depth: number;
   max_pages: number;
   max_domains: number;
@@ -276,7 +387,71 @@ export interface DetectiveDossier {
       hsts: boolean;
       csp: boolean;
       x_robots_tag?: string | null;
+      security_grade?: string;
+      missing_headers?: string[];
     }[];
+    osint?: {
+      tech_stack: string[];
+      ioc_findings: { kind: string; evidence: string; source_url: string }[];
+      recon_reports: {
+        target_url: string;
+        domain: string;
+        http_status?: number | null;
+        dns_tls?: {
+          host?: string;
+          ips?: string[];
+          tls?: {
+            common_name?: string;
+            issuer?: string;
+            not_after?: string;
+            san_count?: number;
+          } | null;
+        };
+        robots_intelligence?: {
+          disallowed_paths: string[];
+          sitemaps: string[];
+        };
+        security_posture?: {
+          grade?: string;
+          score?: number;
+          max_score?: number;
+          missing?: string[];
+          tech_stack?: string[];
+        };
+        ct_subdomains?: string[];
+        rdap?: {
+          registrar?: string | null;
+          status?: string[];
+          nameservers?: string[];
+          registered_at?: string | null;
+          expires_at?: string | null;
+        };
+        dns_doh?: {
+          mx?: string[];
+          txt?: string[];
+          dmarc?: string[];
+          spf_present?: boolean;
+        };
+        security_txt?: {
+          found?: boolean;
+          url?: string;
+          contacts?: string[];
+          policies?: string[];
+        };
+        wayback_snapshots?: { timestamp: string; url: string; status: string }[];
+        shodan_internetdb?: {
+          ip: string;
+          ports?: number[];
+          vulns?: string[];
+          hostnames?: string[];
+          tags?: string[];
+        }[];
+      }[];
+      identity_pivots?: IdentityPivotResponse[];
+      correlations?: CorrelationFinding[];
+      arsenal_recommendations?: ArsenalTool[];
+      hydradb_namespace?: string;
+    };
     evidence: {
       url: string;
       domain: string;

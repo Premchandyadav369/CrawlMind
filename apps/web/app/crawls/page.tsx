@@ -117,10 +117,10 @@ export default function CrawlsPage() {
       <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4 border-b border-[#ededed]/[0.08] pb-6">
         <div>
           <h1 className="text-2xl font-medium tracking-tight text-[#ededed]">
-            Crawls and live telemetry
+            Crawls and live activity log
           </h1>
           <p className="text-sm text-[#a1a1a6] mt-1">
-            Real-time frontier execution stream, job queue control, and extracted document inspector
+            Watch crawl jobs run in real time, see whether Compliance or Unrestricted Demo mode was used, and read the extracted page text
           </p>
         </div>
 
@@ -230,6 +230,7 @@ export default function CrawlsPage() {
             <thead>
               <tr className="border-b border-[#ededed]/[0.08] text-[#85858b]">
                 <th scope="col" className="py-2.5 pr-4 font-medium">Job ID</th>
+                <th scope="col" className="py-2.5 pr-4 font-medium">Mode</th>
                 <th scope="col" className="py-2.5 pr-4 font-medium">Seed URL</th>
                 <th scope="col" className="py-2.5 pr-4 font-medium">Status</th>
                 <th scope="col" className="py-2.5 pr-4 font-medium text-right">Crawled</th>
@@ -242,7 +243,7 @@ export default function CrawlsPage() {
             <tbody className="divide-y divide-[#ededed]/[0.06]">
               {jobs.length === 0 ? (
                 <tr>
-                  <td colSpan={8} className="py-6 text-center text-[#85858b]">
+                  <td colSpan={9} className="py-6 text-center text-[#85858b]">
                     No crawl jobs found.
                   </td>
                 </tr>
@@ -252,6 +253,19 @@ export default function CrawlsPage() {
                     <th scope="row" className="py-3 pr-4 font-mono font-normal text-[#ededed]">
                       {job.job_id}
                     </th>
+                    <td className="py-3 pr-4 font-mono">
+                      <span
+                        className={`px-2 py-0.5 rounded text-[11px] ${
+                          job.mode === 'UNRESTRICTED' || job.mode === 'NON_COMPLIANCE'
+                            ? 'bg-[#e5a04d]/15 text-[#e5a04d]'
+                            : job.mode === 'DETECTIVE'
+                            ? 'bg-[#3b82f6]/15 text-[#3b82f6]'
+                            : 'bg-[#4cc38a]/15 text-[#4cc38a]'
+                        }`}
+                      >
+                        {job.mode || 'COMPLIANCE'}
+                      </span>
+                    </td>
                     <td className="py-3 pr-4 text-[#a1a1a6] max-w-xs truncate">
                       {job.seed_urls[0] || '—'}
                     </td>

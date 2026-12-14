@@ -101,10 +101,10 @@ export default function ResearchPage() {
     <div className="space-y-8">
       <div className="border-b border-[#ededed]/[0.08] pb-6">
         <h1 className="text-2xl font-medium tracking-tight text-[#ededed]">
-          Research agent and task scheduler
+          Research writer and auto-scheduler
         </h1>
         <p className="text-sm text-[#a1a1a6] mt-1">
-          Synthesize grounded summaries with provenance citations from crawled documents and manage recurring crawl schedules
+          Ask a question to generate a clean research summary with source links from your crawled pages, or schedule websites to be re-checked automatically
         </p>
       </div>
 

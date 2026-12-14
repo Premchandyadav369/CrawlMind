@@ -75,10 +75,10 @@ export default function SettingsPage() {
     <div className="space-y-8 max-w-5xl">
       <div className="border-b border-[#ededed]/[0.08] pb-6">
         <h1 className="text-2xl font-medium tracking-tight text-[#ededed]">
-          Workspaces and security controls
+          API keys, safety &amp; team workspaces
         </h1>
         <p className="text-sm text-[#a1a1a6] mt-1">
-          Configure client API credentials, inspect server-enforced SSRF policies, and manage tenant workspaces
+          Save your API access key in this browser, review server safety limits, and set up separate workspaces for your team or projects
         </p>
       </div>
 
@@ -105,7 +105,7 @@ export default function SettingsPage() {
                 X-API-Key header secret
               </label>
               <span id="api-key-hint" className="block text-xs text-[#85858b] mb-2">
-                Stored locally in your browser and sent with mutating crawl requests when API key enforcement is enabled.
+                Saved only in your local browser and automatically attached when starting crawls or OSINT scans on protected servers.
               </span>
               <div className="flex gap-2">
                 <input

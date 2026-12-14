@@ -130,11 +130,11 @@ export function AppShell({ children }: { children: React.ReactNode }) {
               aria-hidden="true"
             />
             <span className="font-medium">
-              {health?.ssrf_guard === false ? 'SSRF Guard relaxed' : 'SSRF Guard enforced'}
+              {health?.ssrf_guard === false ? 'Network Safety: Relaxed' : 'Safety Guard Active'}
             </span>
           </div>
           <p className="text-[#85858b] leading-relaxed">
-            Blocks loopback, RFC 1918 subnets, and cloud metadata endpoints across redirects.
+            Keeps every crawl and OSINT check strictly on the public web—blocking private local networks and cloud metadata IPs.
           </p>
         </div>
       </aside>

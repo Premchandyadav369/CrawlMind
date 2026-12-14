@@ -18,6 +18,8 @@ export default function DashboardPage() {
 
   // Crawl launcher form state
   const [seedUrl, setSeedUrl] = useState('');
+  const [crawlMode, setCrawlMode] = useState<'COMPLIANCE' | 'UNRESTRICTED'>('COMPLIANCE');
+  const [skipPiiRedaction, setSkipPiiRedaction] = useState(false);
   const [maxDepth, setMaxDepth] = useState(2);
   const [maxPages, setMaxPages] = useState(15);
   const [runSync, setRunSync] = useState(false);
@@ -62,6 +64,7 @@ export default function DashboardPage() {
     setLaunchFeedback(null);
 
     try {
+      const isUnrestricted = crawlMode === 'UNRESTRICTED';
       const data = await apiFetch<CrawlJobSummary>('/api/v1/crawl/start', {
         method: 'POST',
         body: JSON.stringify({
@@ -69,11 +72,17 @@ export default function DashboardPage() {
           max_depth: Number(maxDepth),
           max_pages: Number(maxPages),
           run_sync: runSync,
+          mode: crawlMode,
+          ignore_robots: isUnrestricted,
+          follow_external_links: isUnrestricted,
+          skip_pii_redaction: isUnrestricted && skipPiiRedaction,
         }),
       });
       setLaunchFeedback({
         type: 'success',
-        message: `Crawl job ${data.job_id} (${data.status}) queued with robots.txt and PII redaction active.`,
+        message: isUnrestricted
+          ? `Unrestricted demo crawl ${data.job_id} (${data.status}) started (robots.txt & rate delay bypassed).`
+          : `Compliant crawl ${data.job_id} (${data.status}) queued with robots.txt and PII redaction active.`,
         jobId: data.job_id,
       });
       await loadDashboardData();
@@ -118,7 +127,7 @@ export default function DashboardPage() {
             Operations overview
           </h1>
           <p className="text-sm text-[#a1a1a6] mt-1">
-            Compliant web crawling, SSRF validation, hybrid vector indexing, and knowledge graph synthesis
+            Enter any public website below to collect pages, search content with AI, or map connections in HydraDB
           </p>
         </div>
         <button
@@ -163,6 +172,28 @@ export default function DashboardPage() {
           value={metrics ? metrics.system.active_jobs_count.toLocaleString() : '—'}
           detail={metrics ? `${metrics.total_jobs} total recorded jobs` : 'Loading'}
         />
+      </section>
+
+      {/* Beginner-Friendly Quick Guide */}
+      <section aria-label="How CrawlMind works" className="grid grid-cols-1 md:grid-cols-3 gap-4 text-xs">
+        <div className="p-4 rounded-xl bg-[#19191b] border border-[#ededed]/[0.08]">
+          <div className="font-medium text-[#ededed]">1. Collect Pages (Compliant or Unrestricted)</div>
+          <p className="text-[#85858b] mt-1 leading-relaxed">
+            Pick Compliant mode to obey website rules, or Non-Compliance Demo mode for fast unrestricted testing.
+          </p>
+        </div>
+        <div className="p-4 rounded-xl bg-[#19191b] border border-[#ededed]/[0.08]">
+          <div className="font-medium text-[#ededed]">2. Investigate &amp; Check Risks</div>
+          <p className="text-[#85858b] mt-1 leading-relaxed">
+            Use Detective Mode to uncover subdomains, open ports, email/username footprints, and security alerts.
+          </p>
+        </div>
+        <div className="p-4 rounded-xl bg-[#19191b] border border-[#ededed]/[0.08]">
+          <div className="font-medium text-[#ededed]">3. Ask J.A.R.V.I.S. or Explore Graph</div>
+          <p className="text-[#85858b] mt-1 leading-relaxed">
+            Chat in plain English with J.A.R.V.I.S. or trace visual links synced straight to HydraDB.
+          </p>
+        </div>
       </section>
 
       {/* Main Split: Crawl Launcher + Pre-Flight Legal Audit */}
@@ -237,6 +268,55 @@ export default function DashboardPage() {
               </div>
             </div>
 
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <button
+                type="button"
+                onClick={() => {
+                  setCrawlMode('COMPLIANCE');
+                  setSkipPiiRedaction(false);
+                }}
+                className={`text-left p-3 rounded-lg border text-xs transition-colors ${
+                  crawlMode === 'COMPLIANCE'
+                    ? 'bg-[#232325] border-[#4cc38a]/60 text-[#ededed]'
+                    : 'bg-[#141415] border-[#ededed]/[0.08] text-[#a1a1a6]'
+                }`}
+              >
+                <div className="font-medium text-[#ededed]">Compliant Pilot Crawler</div>
+                <div className="text-[#85858b] mt-0.5">
+                  Enforces robots.txt, X-Robots-Tag, crawl-delay &amp; GDPR PII redaction
+                </div>
+              </button>
+              <button
+                type="button"
+                onClick={() => setCrawlMode('UNRESTRICTED')}
+                className={`text-left p-3 rounded-lg border text-xs transition-colors ${
+                  crawlMode === 'UNRESTRICTED'
+                    ? 'bg-[#232325] border-[#e5a04d]/70 text-[#ededed]'
+                    : 'bg-[#141415] border-[#ededed]/[0.08] text-[#a1a1a6]'
+                }`}
+              >
+                <div className="font-medium text-[#ededed]">Non-Compliance Demo Crawler</div>
+                <div className="text-[#85858b] mt-0.5">
+                  Bypasses robots.txt &amp; noindex, crosses external domains, 0s polite delay
+                </div>
+              </button>
+            </div>
+
+            {crawlMode === 'UNRESTRICTED' && (
+              <div className="flex items-center gap-2.5 p-2.5 rounded-lg bg-[#e5a04d]/10 border border-[#e5a04d]/30 text-xs text-[#ededed]">
+                <input
+                  id="skip-pii"
+                  type="checkbox"
+                  checked={skipPiiRedaction}
+                  onChange={(e) => setSkipPiiRedaction(e.target.checked)}
+                  className="h-4 w-4 accent-[#e5a04d] rounded"
+                />
+                <label htmlFor="skip-pii">
+                  Disable PII redaction for unrestricted OSINT demonstration (public targets only; SSRF guard stays active)
+                </label>
+              </div>
+            )}
+
             <div className="flex items-center gap-2.5 pt-1">
               <input
                 id="run-sync"
@@ -295,9 +375,9 @@ export default function DashboardPage() {
           <div className="flex items-center justify-between border-b border-[#ededed]/[0.08] pb-4">
             <div>
               <h2 id="audit-form-heading" className="text-base font-medium text-[#ededed]">
-                Pre-flight legal audit
+                Quick site rules check
               </h2>
-              <p className="text-xs text-[#85858b] mt-0.5">Verify SSRF and robots.txt policy</p>
+              <p className="text-xs text-[#85858b] mt-0.5">See if a website allows automated crawlers before starting</p>
             </div>
             <FileCheck className="h-4 w-4 text-[#85858b]" strokeWidth={1.5} aria-hidden="true" />
           </div>
