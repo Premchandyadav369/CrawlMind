@@ -21,7 +21,9 @@ class StartCrawlRequest(BaseModel):
     mode: str = "COMPLIANCE"
     follow_external_links: bool = False
     ignore_robots: bool = False
+    skip_pii_redaction: bool = False
     max_domains: int = 10
+    namespace: str | None = None
 
 
 class CrawlJobResponse(BaseModel):
@@ -30,6 +32,8 @@ class CrawlJobResponse(BaseModel):
     mode: str = "COMPLIANCE"
     follow_external_links: bool = False
     ignore_robots: bool = False
+    skip_pii_redaction: bool = False
+    namespace: str | None = None
     seed_urls: list[str]
     max_depth: int
     max_pages: int
@@ -64,7 +68,9 @@ async def start_crawl(payload: StartCrawlRequest, api_key: str = Depends(verify_
         mode=payload.mode,
         follow_external_links=payload.follow_external_links,
         ignore_robots=payload.ignore_robots,
+        skip_pii_redaction=payload.skip_pii_redaction,
         max_domains=payload.max_domains,
+        namespace=payload.namespace,
     )
     job = crawl_engine.get_job(job_id)
     if not job:
@@ -76,6 +82,8 @@ async def start_crawl(payload: StartCrawlRequest, api_key: str = Depends(verify_
         mode=job.mode,
         follow_external_links=job.follow_external_links,
         ignore_robots=job.ignore_robots,
+        skip_pii_redaction=job.skip_pii_redaction,
+        namespace=job.namespace,
         seed_urls=job.seed_urls,
         max_depth=job.max_depth,
         max_pages=job.max_pages,
@@ -106,6 +114,8 @@ async def get_crawl_status(job_id: str):
         mode=job.mode,
         follow_external_links=job.follow_external_links,
         ignore_robots=job.ignore_robots,
+        skip_pii_redaction=job.skip_pii_redaction,
+        namespace=job.namespace,
         seed_urls=job.seed_urls,
         max_depth=job.max_depth,
         max_pages=job.max_pages,

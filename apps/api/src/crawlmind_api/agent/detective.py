@@ -8,9 +8,14 @@ import time
 import uuid
 from typing import Any
 
+from crawlmind_api.agent.identity_osint import run_identity_pivot
+from crawlmind_api.agent.osint_arsenal import recommend_tools_for_entity
+from crawlmind_api.agent.osint_correlator import correlate_osint_findings
+from crawlmind_api.agent.osint_tools import run_domain_recon
 from crawlmind_api.core.security import validate_url_safety
 from crawlmind_api.crawler.engine import crawl_engine
-from crawlmind_api.graph.extractor import triplet_extractor
+from crawlmind_api.graph.extractor import EntityTriple, triplet_extractor
+from crawlmind_api.graph.hydradb import hydradb_client, sanitize_namespace
 from crawlmind_api.rag.summarizer import extractive_summarizer
 
 
@@ -23,6 +28,7 @@ class DetectiveCase:
         notes: str = "",
         follow_external_links: bool = True,
         ignore_robots: bool = True,
+        skip_pii_redaction: bool = False,
         max_depth: int = 3,
         max_pages: int = 30,
         max_domains: int = 12,
@@ -33,9 +39,13 @@ class DetectiveCase:
         self.notes = notes
         self.follow_external_links = follow_external_links
         self.ignore_robots = ignore_robots
+        self.skip_pii_redaction = skip_pii_redaction
         self.max_depth = max_depth
         self.max_pages = max_pages
         self.max_domains = max_domains
+        self.hydradb_namespace = sanitize_namespace(f"detective-{case_id}")
+        self.recon_reports: list[dict[str, Any]] = []
+        self.identity_pivots: list[dict[str, Any]] = []
         self.job_id: str | None = None
         self.created_at = time.time()
 
@@ -56,6 +66,9 @@ class DetectiveCase:
             "discovered_domains": len(job.discovered_domains) if job else 0,
             "follow_external_links": self.follow_external_links,
             "ignore_robots": self.ignore_robots,
+            "skip_pii_redaction": self.skip_pii_redaction,
+            "hydradb_namespace": self.hydradb_namespace,
+            "hydradb_enabled": hydradb_client.enabled,
             "max_depth": self.max_depth,
             "max_pages": self.max_pages,
             "max_domains": self.max_domains,
@@ -85,6 +98,8 @@ class DetectiveCase:
         entities_triples: list[dict[str, Any]] = []
         unique_entities: set[str] = set()
         security_signals: list[dict[str, Any]] = []
+        ioc_findings: list[dict[str, str]] = []
+        tech_stack_tags: set[str] = set()
         evidence_log: list[dict[str, Any]] = []
 
         for doc in docs:
@@ -161,7 +176,13 @@ class DetectiveCase:
                     }
                 )
 
-            # 5. Security & Header Signals bucket
+            # 5. Security, OSINT & Header Signals bucket
+            osint_sig = doc.get("osint_signals") or {}
+            for tag in osint_sig.get("tech_stack", []):
+                tech_stack_tags.add(str(tag))
+            for ioc in osint_sig.get("ioc_findings", []):
+                ioc_findings.append({**ioc, "source_url": src_url})
+
             security_signals.append(
                 {
                     "url": src_url,
@@ -175,6 +196,8 @@ class DetectiveCase:
                     "hsts": "strict-transport-security" in headers,
                     "csp": "content-security-policy" in headers,
                     "x_robots_tag": headers.get("x-robots-tag"),
+                    "security_grade": osint_sig.get("security_grade"),
+                    "missing_headers": osint_sig.get("missing_headers", []),
                 }
             )
 
@@ -218,9 +241,127 @@ class DetectiveCase:
                     "tables": extracted_tables,
                 },
                 "security_signals": security_signals,
+                "osint": {
+                    "tech_stack": sorted(tech_stack_tags),
+                    "ioc_findings": _dedupe_dicts(ioc_findings, ("kind", "evidence", "source_url")),
+                    "recon_reports": self.recon_reports,
+                    "identity_pivots": self.identity_pivots,
+                    "correlations": correlate_osint_findings(
+                        recon_reports=self.recon_reports,
+                        ioc_findings=_dedupe_dicts(ioc_findings, ("kind", "evidence", "source_url")),
+                        security_signals=security_signals,
+                        identity_pivots=self.identity_pivots,
+                    ),
+                    "arsenal_recommendations": (
+                        recommend_tools_for_entity("email", limit=3)
+                        + recommend_tools_for_entity("username", limit=3)
+                        + recommend_tools_for_entity("domain", limit=3)
+                    ),
+                    "hydradb_namespace": self.hydradb_namespace,
+                },
                 "evidence": evidence_log,
             },
         }
+
+    def sync_case_to_hydradb(self) -> int:
+        """Pushes this investigation's separated domain & entity triples into an isolated HydraDB scope."""
+        if not hydradb_client.enabled:
+            return 0
+        dossier = self.build_separated_dossier()
+        buckets = dossier["buckets"]
+        triples: list[EntityTriple] = []
+        for link in buckets["domains"]["cross_domain_links"]:
+            triples.append(
+                EntityTriple(
+                    subject=str(link["source"]),
+                    predicate="links_to",
+                    object_=str(link["target"]),
+                    confidence=0.9,
+                    case_id=self.case_id,
+                )
+            )
+        for tr in buckets["entities"]["triples"]:
+            triples.append(
+                EntityTriple(
+                    subject=str(tr["subject"]),
+                    predicate=str(tr["predicate"]),
+                    object_=str(tr["object"]),
+                    confidence=float(tr.get("confidence", 0.85)),
+                    source_url=str(tr.get("source_url", "")),
+                    case_id=self.case_id,
+                )
+            )
+        for email in buckets["contacts"]["emails"]:
+            triples.append(
+                EntityTriple(
+                    subject=str(email["domain"] or "Target"),
+                    predicate="exposes_contact",
+                    object_=str(email["value"]),
+                    confidence=0.95,
+                    source_url=str(email["source_url"]),
+                    case_id=self.case_id,
+                )
+            )
+        for rep in self.recon_reports:
+            dom = str(rep.get("domain") or "")
+            if not dom:
+                continue
+            for sub in (rep.get("ct_subdomains") or [])[:12]:
+                triples.append(
+                    EntityTriple(dom, "has_subdomain", str(sub), confidence=0.9, case_id=self.case_id)
+                )
+            reg = (rep.get("rdap") or {}).get("registrar")
+            if reg:
+                triples.append(
+                    EntityTriple(dom, "registered_with", str(reg), confidence=0.9, case_id=self.case_id)
+                )
+            for idb in rep.get("shodan_internetdb") or []:
+                ip = str(idb.get("ip") or "")
+                if not ip:
+                    continue
+                triples.append(EntityTriple(dom, "resolves_to", ip, confidence=0.95, case_id=self.case_id))
+                for cve in (idb.get("vulns") or [])[:6]:
+                    triples.append(EntityTriple(ip, "has_cve", str(cve), confidence=0.85, case_id=self.case_id))
+        return hydradb_client.upsert_triples_sync(
+            triples, namespace=self.hydradb_namespace, case_id=self.case_id
+        )
+
+    async def enrich_with_recon(self) -> list[dict[str, Any]]:
+        """Runs passive OSINT DNS/TLS/robots/header recon on each seed URL of the case."""
+        reports: list[dict[str, Any]] = []
+        for url in self.target_urls[:5]:
+            reports.append(await run_domain_recon(url))
+        self.recon_reports = reports
+        return reports
+
+    async def run_case_identity_pivots(self, max_targets: int = 3) -> list[dict[str, Any]]:
+        """Runs Holehe/User-Scanner identity pivots on emails/handles discovered in this case."""
+        dossier = self.build_separated_dossier()
+        contacts = dossier["buckets"]["contacts"]
+        candidates: list[str] = []
+        for em in contacts.get("emails", []):
+            val = str(em.get("value", "")).strip()
+            if val and val not in candidates:
+                candidates.append(val)
+        for h in contacts.get("handles", []):
+            val = str(h.get("value", "")).strip().lstrip("@")
+            if val and val not in candidates:
+                candidates.append(val)
+
+        pivots: list[dict[str, Any]] = []
+        for target in candidates[:max_targets]:
+            try:
+                res = await run_identity_pivot(
+                    target,
+                    case_id=self.case_id,
+                    namespace=self.hydradb_namespace,
+                    sync_to_graph=True,
+                )
+                pivots.append(res)
+            except ValueError:
+                continue
+        self.identity_pivots = pivots
+        return pivots
 
     def export_markdown(self) -> str:
         dossier = self.build_separated_dossier()
@@ -252,6 +393,12 @@ class DetectiveCase:
             lines.append(f"- Email: `{e['value']}` ({e['source_url']})")
         for s in b["contacts"]["social_profiles"]:
             lines.append(f"- Social: {s['url']} ({s['source_url']})")
+
+        corrs = (b.get("osint") or {}).get("correlations") or []
+        if corrs:
+            lines.extend(["", "## 3b. Correlated Security Findings"])
+            for c in corrs:
+                lines.append(f"- **[{c['risk']}] {c['headline']}** — {c['explanation']}")
 
         lines.extend(["", "## 4. Evidence Timeline"])
         for ev in b["evidence"]:
@@ -287,6 +434,8 @@ class DetectiveEngine:
         notes: str = "",
         follow_external_links: bool = True,
         ignore_robots: bool = True,
+        skip_pii_redaction: bool = False,
+        run_recon: bool = False,
         max_depth: int = 3,
         max_pages: int = 30,
         max_domains: int = 12,
@@ -301,11 +450,15 @@ class DetectiveEngine:
             notes=notes,
             follow_external_links=follow_external_links,
             ignore_robots=ignore_robots,
+            skip_pii_redaction=skip_pii_redaction,
             max_depth=max_depth,
             max_pages=max_pages,
             max_domains=max_domains,
         )
         self.cases[case_id] = case
+
+        if run_recon:
+            await case.enrich_with_recon()
 
         job_id = await crawl_engine.start_job(
             seed_urls=validated,
@@ -315,7 +468,10 @@ class DetectiveEngine:
             mode="DETECTIVE",
             follow_external_links=follow_external_links,
             ignore_robots=ignore_robots,
+            skip_pii_redaction=skip_pii_redaction,
             max_domains=max_domains,
+            namespace=case.hydradb_namespace,
+            case_id=case_id,
         )
         case.job_id = job_id
         return case

@@ -11,6 +11,7 @@ import uuid
 from typing import Any
 from urllib.parse import urlparse
 
+from crawlmind_api.agent.osint_tools import grade_security_headers, scan_ioc_and_secrets
 from crawlmind_api.core.config import settings
 from crawlmind_api.core.storage import storage
 from crawlmind_api.core.telemetry import metrics, telemetry_bus
@@ -41,16 +42,24 @@ class CrawlJob:
         mode: str = "COMPLIANCE",
         follow_external_links: bool = False,
         ignore_robots: bool = False,
+        skip_pii_redaction: bool = False,
         max_domains: int = 10,
+        namespace: str | None = None,
+        case_id: str = "",
     ):
+        normalized_mode = mode.upper() if mode else "COMPLIANCE"
+        is_unrestricted = normalized_mode in ("UNRESTRICTED", "NON_COMPLIANCE", "DETECTIVE")
         self.job_id = job_id
         self.seed_urls = seed_urls
         self.max_depth = max_depth
         self.max_pages = max_pages
-        self.mode = mode
-        self.follow_external_links = follow_external_links
-        self.ignore_robots = ignore_robots
+        self.mode = normalized_mode
+        self.follow_external_links = follow_external_links or normalized_mode == "UNRESTRICTED"
+        self.ignore_robots = ignore_robots or is_unrestricted
+        self.skip_pii_redaction = skip_pii_redaction
         self.max_domains = max_domains
+        self.namespace = namespace
+        self.case_id = case_id
         self.status = "PENDING"
         self.pages_crawled = 0
         self.pages_failed = 0
@@ -70,6 +79,9 @@ class CrawlJob:
             "mode": self.mode,
             "follow_external_links": self.follow_external_links,
             "ignore_robots": self.ignore_robots,
+            "skip_pii_redaction": self.skip_pii_redaction,
+            "namespace": self.namespace,
+            "case_id": self.case_id,
             "seed_urls": self.seed_urls,
             "max_depth": self.max_depth,
             "max_pages": self.max_pages,
@@ -127,9 +139,13 @@ class CrawlEngine:
         mode: str = "COMPLIANCE",
         follow_external_links: bool = False,
         ignore_robots: bool = False,
+        skip_pii_redaction: bool = False,
         max_domains: int = 10,
+        namespace: str | None = None,
+        case_id: str = "",
     ) -> str:
-        max_depth_cap = 10 if mode == "DETECTIVE" else settings.MAX_CRAWL_DEPTH
+        normalized_mode = (mode or "COMPLIANCE").upper()
+        max_depth_cap = 10 if normalized_mode in ("DETECTIVE", "UNRESTRICTED", "NON_COMPLIANCE") else settings.MAX_CRAWL_DEPTH
         bounded_depth = max(0, min(max_depth, max_depth_cap))
         bounded_pages = max(1, min(max_pages, settings.MAX_PAGES_PER_JOB))
         bounded_domains = max(1, min(max_domains, 50))
@@ -145,10 +161,13 @@ class CrawlEngine:
             seed_urls=seed_urls,
             max_depth=bounded_depth,
             max_pages=bounded_pages,
-            mode=mode,
+            mode=normalized_mode,
             follow_external_links=follow_external_links,
             ignore_robots=ignore_robots,
+            skip_pii_redaction=skip_pii_redaction,
             max_domains=bounded_domains,
+            namespace=namespace,
+            case_id=case_id,
         )
         self.jobs[job_id] = job
         metrics.active_jobs_count += 1
@@ -190,7 +209,13 @@ class CrawlEngine:
             },
         )
 
-        delay = 0.1 if job.mode == "DETECTIVE" else settings.CRAWL_DELAY_SECONDS
+        delay = (
+            0.0
+            if job.mode in ("UNRESTRICTED", "NON_COMPLIANCE")
+            else 0.1
+            if job.mode == "DETECTIVE"
+            else settings.CRAWL_DELAY_SECONDS
+        )
         frontier = URLFrontier(crawl_delay_seconds=delay)
         for url in job.seed_urls:
             frontier.add_target(url, depth=0, priority=10)
@@ -236,9 +261,9 @@ class CrawlEngine:
                         )
                         continue
 
-                # Apply adaptive token bucket delay
+                # Apply adaptive token bucket delay (bypassed in unrestricted / detective demo modes)
                 wait_sec = rate_limiter.acquire(domain, custom_delay=crawl_delay)
-                if wait_sec > 0 and job.mode != "DETECTIVE":
+                if wait_sec > 0 and job.mode == "COMPLIANCE":
                     await asyncio.sleep(min(wait_sec, 2.0))
 
                 await telemetry_bus.publish(
@@ -274,8 +299,13 @@ class CrawlEngine:
                     )
                     continue
 
-                # --- LEGAL COMPLIANCE CHECK 3: PII Data Minimization (always sanitize credentials/SSNs/cards) ---
-                sanitized_text = PIIDataMinimizer.sanitize(parsed.clean_text)
+                # --- LEGAL COMPLIANCE CHECK 3: PII Data Minimization (bypassed only in explicit unrestricted demo override) ---
+                raw_iocs = scan_ioc_and_secrets(parsed.clean_text)
+                sanitized_text = (
+                    parsed.clean_text
+                    if job.skip_pii_redaction
+                    else PIIDataMinimizer.sanitize(parsed.clean_text)
+                )
 
                 # --- INDEX INTO HYBRID RAG VECTOR STORE ---
                 chunks = self.chunker.chunk_document(
@@ -287,24 +317,47 @@ class CrawlEngine:
                     vector_store.add_chunks(chunks)
                     job.chunks_indexed += len(chunks)
 
-                # --- EXTRACT KNOWLEDGE GRAPH TRIPLES ---
-                extracted_count = knowledge_graph_store.ingest_text(sanitized_text)
+                # --- EXTRACT KNOWLEDGE GRAPH TRIPLES (with provenance + optional HydraDB scope) ---
+                extracted_count = knowledge_graph_store.ingest_text(
+                    sanitized_text,
+                    source_url=parsed.url,
+                    namespace=job.namespace,
+                    case_id=job.case_id,
+                )
                 clean_domain = domain.split(":")[0]
                 graph_triples: list[EntityTriple] = []
                 if parsed.title and parsed.title != "Untitled Document":
                     short_title = parsed.title[:60].strip()
                     graph_triples.append(
-                        EntityTriple(clean_domain, "publishes", short_title, confidence=0.95)
+                        EntityTriple(
+                            clean_domain,
+                            "publishes",
+                            short_title,
+                            confidence=0.95,
+                            source_url=parsed.url,
+                            case_id=job.case_id,
+                        )
                     )
                 if job.follow_external_links:
                     for ext_host in parsed.investigative_data.get("external_domains", [])[:15]:
                         clean_ext = ext_host.split(":")[0]
                         if clean_ext and clean_ext != clean_domain:
                             graph_triples.append(
-                                EntityTriple(clean_domain, "links_to", clean_ext, confidence=0.9)
+                                EntityTriple(
+                                    clean_domain,
+                                    "links_to",
+                                    clean_ext,
+                                    confidence=0.9,
+                                    source_url=parsed.url,
+                                    case_id=job.case_id,
+                                )
                             )
                 if graph_triples:
-                    knowledge_graph_store.add_triples(graph_triples)
+                    knowledge_graph_store.add_triples(
+                        graph_triples,
+                        namespace=job.namespace,
+                        case_id=job.case_id,
+                    )
                     extracted_count += len(graph_triples)
                 job.triples_extracted += extracted_count
 
@@ -312,6 +365,9 @@ class CrawlEngine:
                 metrics.extracted_documents_total += 1
 
                 lower_headers = {k.lower(): v for k, v in result.headers.items()}
+                header_grade = grade_security_headers(
+                    lower_headers, https=parsed.url.startswith("https://")
+                )
                 headers_snapshot = {
                     k: lower_headers[k]
                     for k in (
@@ -339,6 +395,13 @@ class CrawlEngine:
                     "structured_data": parsed.structured_data,
                     "investigative_data": parsed.investigative_data,
                     "headers_snapshot": headers_snapshot,
+                    "osint_signals": {
+                        "security_grade": header_grade["grade"],
+                        "security_score": header_grade["score"],
+                        "missing_headers": header_grade["missing"],
+                        "tech_stack": header_grade["tech_stack"],
+                        "ioc_findings": raw_iocs,
+                    },
                     "robots_allowed": robots_allowed,
                     "links_count": len(parsed.links),
                     "crawled_at": time.time(),
