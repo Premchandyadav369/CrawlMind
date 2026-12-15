@@ -1,7 +1,7 @@
 """
-J.A.R.V.I.S. Cognitive Orchestration Core for CrawlMind.
-Plans and executes multi-step web intelligence workflows (SSRF audit, compliant crawling,
-hybrid RAG search, Knowledge Graph analytics, scheduling, and grounded synthesis).
+J.A.R.V.I.S. Cognitive Orchestration Core for SPYDER.
+Plans and executes multi-step OSINT & web intelligence workflows (SSRF audit, compliant/unrestricted
+crawling, IP/Domain/Email/Username/Crypto/Phone/CVE OSINT, HydraDB graph analytics, and synthesis).
 """
 
 import logging
@@ -21,10 +21,21 @@ from crawlmind_api.agent.identity_osint import (
 )
 from crawlmind_api.agent.osint_arsenal import search_arsenal
 from crawlmind_api.agent.osint_correlator import correlate_osint_findings
-from crawlmind_api.agent.osint_tools import run_domain_recon
+from crawlmind_api.agent.osint_tools import (
+    analyze_hash_or_cve,
+    build_osint_dork_suite,
+    inspect_crypto_address,
+    inspect_phone_number,
+    run_domain_recon,
+    run_ip_intel,
+)
 from crawlmind_api.agent.scheduler import research_scheduler
 from crawlmind_api.core.config import settings
-from crawlmind_api.core.security import SSRFValidationError, validate_url_safety
+from crawlmind_api.core.security import (
+    SSRFValidationError,
+    normalize_target_url,
+    validate_url_safety,
+)
 from crawlmind_api.core.telemetry import metrics
 from crawlmind_api.core.workspace import workspace_manager
 from crawlmind_api.crawler.engine import crawl_engine
@@ -39,6 +50,16 @@ from crawlmind_api.rag.vector_store import vector_store
 logger = logging.getLogger("crawlmind.jarvis")
 
 URL_PATTERN = re.compile(r"https?://[^\s<>\"']+", re.IGNORECASE)
+BARE_DOMAIN_PATTERN = re.compile(
+    r"(?<![@\w.])(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+(?:com|org|net|io|dev|ai|app|edu|gov|co|in|uk|de|xyz|info)\b",
+    re.IGNORECASE,
+)
+IP_PATTERN = re.compile(r"\b(?:\d{1,3}\.){3}\d{1,3}\b")
+CVE_PATTERN = re.compile(r"\bCVE-\d{4}-\d{4,7}\b", re.IGNORECASE)
+HASH_PATTERN = re.compile(r"\b(?:[a-fA-F0-9]{32}|[a-fA-F0-9]{40}|[a-fA-F0-9]{64})\b")
+ETH_WALLET_PATTERN = re.compile(r"\b0x[a-fA-F0-9]{40}\b")
+BTC_WALLET_PATTERN = re.compile(r"\b(?:bc1[ac-hj-np-z02-9]{25,60}|[13][a-km-zA-HJ-NP-Z1-9]{25,34})\b")
+PHONE_CMD_PATTERN = re.compile(r"(?:phone|number|call|sms)\s+(\+?[0-9][0-9\-\s()]{6,20})", re.IGNORECASE)
 INLINE_EMAIL_PATTERN = re.compile(r"\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b")
 HANDLE_CMD_PATTERN = re.compile(
     r"(?:username|handle|user-scanner|user\s+scanner|profile\s+scan|pivot)\s+@?([A-Za-z0-9._-]{2,40})",
@@ -150,7 +171,7 @@ class JarvisOrchestrator:
         """Uses configured Gemini or OpenAI API if a key is provided; otherwise returns None."""
         context_block = "\n".join(context_lines[:8])
         system_msg = (
-            "You are J.A.R.V.I.S., the concise technical intelligence core of CrawlMind. "
+            "You are J.A.R.V.I.S., the concise technical intelligence core of SPYDER. "
             "Answer strictly using the observed tool output and indexed context provided. "
             "Never invent URLs, metrics, or facts."
         )
@@ -213,8 +234,12 @@ class JarvisOrchestrator:
         context_lines: list[str] = []
         actions_taken: list[str] = []
 
-        # Extract URL(s) or inherit from session context for follow-ups
+        # Extract URL(s) or bare domains or inherit from session context for follow-ups
         found_urls = URL_PATTERN.findall(cleaned)
+        if not found_urls:
+            bare_domains = BARE_DOMAIN_PATTERN.findall(cleaned)
+            if bare_domains and not INLINE_EMAIL_PATTERN.search(cleaned):
+                found_urls = [normalize_target_url(bare_domains[0])]
         target_url = found_urls[0].rstrip(".,;)") if found_urls else session.get("last_url")
         if found_urls:
             session["last_url"] = target_url
@@ -225,9 +250,24 @@ class JarvisOrchestrator:
         target_email = found_emails[0] if found_emails and EMAIL_RE.match(found_emails[0]) else None
         handle_match = HANDLE_CMD_PATTERN.search(cleaned)
         target_handle = handle_match.group(1) if handle_match else None
+        ip_match = IP_PATTERN.search(cleaned)
+        target_ip = ip_match.group(0) if ip_match and not found_urls else None
+        cve_match = CVE_PATTERN.search(cleaned)
+        hash_match = HASH_PATTERN.search(cleaned)
+        target_hash_or_cve = cve_match.group(0) if cve_match else (hash_match.group(0) if hash_match else None)
+        eth_match = ETH_WALLET_PATTERN.search(cleaned)
+        btc_match = BTC_WALLET_PATTERN.search(cleaned)
+        target_crypto = eth_match.group(0) if eth_match else (btc_match.group(0) if btc_match else None)
+        phone_match = PHONE_CMD_PATTERN.search(cleaned)
+        target_phone = phone_match.group(1).strip() if phone_match else None
 
         wants_cypher = bool(cypher_match)
         wants_arsenal = any(k in lower for k in ("arsenal", "osint tool", "osint catalog", "recommend tool"))
+        wants_ip_scan = bool(target_ip and any(k in lower for k in ("ip", "recon", "scan", "check", "ports", "shodan", "rdap", "inspect", "asn")))
+        wants_hash_cve = bool(target_hash_or_cve)
+        wants_crypto_scan = bool(target_crypto)
+        wants_phone_scan = bool(target_phone)
+        wants_dork = bool("dork" in lower and (target_url or target_email))
         wants_identity_pivot = bool(("pivot" in lower) and (target_email or target_handle))
         wants_email_scan = bool(
             target_email
@@ -519,6 +559,86 @@ class JarvisOrchestrator:
                         str(exc),
                     )
                 )
+
+        if wants_ip_scan and target_ip and execute_actions:
+            t0 = time.perf_counter()
+            try:
+                ip_res = await run_ip_intel(target_ip)
+                idb = ip_res.get("shodan_internetdb") or {}
+                geo = ip_res.get("geo_asn") or {}
+                detail = (
+                    f"IP Recon {ip_res['ip']}: org={geo.get('org') or (ip_res.get('rdap') or {}).get('name') or 'unknown'}, "
+                    f"country={geo.get('country') or (ip_res.get('rdap') or {}).get('country') or '?'}, "
+                    f"ports={idb.get('ports') or []}, CVEs={len(idb.get('vulns') or [])}"
+                )
+                trace.append(
+                    JarvisExecutionStep(
+                        len(trace) + 1, "ip_osint_recon", "COMPLETED", (time.perf_counter() - t0) * 1000, detail
+                    )
+                )
+                context_lines.append(detail)
+                actions_taken.append(f"Executed IP recon for {target_ip}")
+            except SSRFValidationError as exc:
+                trace.append(
+                    JarvisExecutionStep(
+                        len(trace) + 1, "ip_osint_recon", "BLOCKED", (time.perf_counter() - t0) * 1000, str(exc)
+                    )
+                )
+                context_lines.append(f"SSRF Guard blocked IP {target_ip}: {exc!s}")
+
+        if wants_hash_cve and target_hash_or_cve and execute_actions:
+            t0 = time.perf_counter()
+            hc = await analyze_hash_or_cve(target_hash_or_cve)
+            if hc.get("kind") == "cve":
+                det = hc.get("details") or {}
+                detail = f"{hc['indicator']}: CVSS={det.get('cvss') or 'N/A'}, summary={(det.get('summary') or 'Queried public CVE DB')[:180]}"
+            else:
+                ti = hc.get("threat_intel") or {}
+                detail = f"Hash {hc['indicator'][:16]}...: algorithms={hc.get('possible_algorithms')}, MalwareBazaar={ti.get('query_status', 'checked')}"
+            trace.append(
+                JarvisExecutionStep(
+                    len(trace) + 1, "hash_cve_intel", "COMPLETED", (time.perf_counter() - t0) * 1000, detail
+                )
+            )
+            context_lines.append(detail)
+            actions_taken.append(f"Analyzed {hc['kind'].upper()} indicator")
+
+        if wants_crypto_scan and target_crypto and execute_actions:
+            t0 = time.perf_counter()
+            cr = await inspect_crypto_address(target_crypto)
+            detail = f"Crypto wallet {target_crypto[:14]}... ({cr['chain']}, valid={cr['valid_format']}): {cr['telemetry']}"
+            trace.append(
+                JarvisExecutionStep(
+                    len(trace) + 1, "crypto_wallet_osint", "COMPLETED", (time.perf_counter() - t0) * 1000, detail
+                )
+            )
+            context_lines.append(detail)
+            actions_taken.append("Inspected blockchain wallet")
+
+        if wants_phone_scan and target_phone and execute_actions:
+            t0 = time.perf_counter()
+            ph = inspect_phone_number(target_phone)
+            detail = f"Phone {ph.get('e164', target_phone)}: valid={ph.get('valid_length')}, region={ph.get('country_region')}"
+            trace.append(
+                JarvisExecutionStep(
+                    len(trace) + 1, "phone_osint_inspector", "COMPLETED", (time.perf_counter() - t0) * 1000, detail
+                )
+            )
+            context_lines.append(detail)
+            actions_taken.append("Analyzed phone indicator")
+
+        if wants_dork and (target_url or target_email) and execute_actions:
+            t0 = time.perf_counter()
+            dk = build_osint_dork_suite(target_url or target_email or "")
+            sample_q = dk["dork_groups"][0]["queries"][0]
+            detail = f"Built {len(dk['dork_groups'])} OSINT dork categories for {dk['domain']} (e.g. {sample_q})"
+            trace.append(
+                JarvisExecutionStep(
+                    len(trace) + 1, "osint_dork_builder", "COMPLETED", (time.perf_counter() - t0) * 1000, detail
+                )
+            )
+            context_lines.append(detail)
+            actions_taken.append(f"Generated OSINT dorks for {dk['domain']}")
 
         if wants_arsenal:
             t0 = time.perf_counter()
@@ -823,6 +943,11 @@ class JarvisOrchestrator:
                 and not wants_identity_pivot
                 and not wants_email_scan
                 and not wants_username_scan
+                and not wants_ip_scan
+                and not wants_hash_cve
+                and not wants_crypto_scan
+                and not wants_phone_scan
+                and not wants_dork
                 and not wants_arsenal
                 and not wants_audit
                 and not wants_status
@@ -843,8 +968,8 @@ class JarvisOrchestrator:
             synth_tool = "extractive_synthesis"
         else:
             reply = (
-                "Ready. Ask me to audit or crawl a public URL, query indexed knowledge, "
-                "trace entity paths in the knowledge graph, or inspect cluster telemetry."
+                "SPYDER J.A.R.V.I.S. ready. Ask me to run domain/IP/email/username/CVE/crypto/phone OSINT, "
+                "open an unrestricted Detective investigation, query Hybrid RAG, trace HydraDB paths, or inspect telemetry."
             )
             synth_tool = "command_router"
 
@@ -871,6 +996,16 @@ class JarvisOrchestrator:
                 if wants_email_scan
                 else "USERNAME_OSINT"
                 if wants_username_scan
+                else "IP_OSINT"
+                if wants_ip_scan
+                else "THREAT_HASH_CVE"
+                if wants_hash_cve
+                else "CRYPTO_OSINT"
+                if wants_crypto_scan
+                else "PHONE_OSINT"
+                if wants_phone_scan
+                else "OSINT_DORKS"
+                if wants_dork
                 else "OSINT_ARSENAL"
                 if wants_arsenal
                 else "DETECTIVE_INVESTIGATION"

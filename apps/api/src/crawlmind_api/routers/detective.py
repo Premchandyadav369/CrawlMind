@@ -14,7 +14,15 @@ from crawlmind_api.agent.identity_osint import (
     scanner_capabilities,
 )
 from crawlmind_api.agent.osint_arsenal import search_arsenal
-from crawlmind_api.agent.osint_tools import run_domain_recon
+from crawlmind_api.agent.osint_correlator import correlate_osint_findings
+from crawlmind_api.agent.osint_tools import (
+    analyze_hash_or_cve,
+    build_osint_dork_suite,
+    inspect_crypto_address,
+    inspect_phone_number,
+    run_domain_recon,
+    run_ip_intel,
+)
 from crawlmind_api.core.security import SSRFValidationError, verify_api_key
 from crawlmind_api.graph.hydradb import HydraDBError, hydradb_client
 
@@ -54,6 +62,19 @@ class EmailScanRequest(BaseModel):
 class IdentityPivotRequest(BaseModel):
     target: str
     case_id: str = ""
+    namespace: str | None = None
+    sync_to_graph: bool = True
+    include_hudson_rock: bool = False
+
+
+class IndicatorRequest(BaseModel):
+    target: str
+
+
+class RunArsenalToolRequest(BaseModel):
+    runner: str
+    target: str
+    tool_name: str = ""
     namespace: str | None = None
     sync_to_graph: bool = True
     include_hudson_rock: bool = False
@@ -158,11 +179,100 @@ async def pivot_case_identities(case_id: str, api_key: str = Depends(verify_api_
 
 @router.post("/osint/recon")
 async def direct_osint_recon(payload: OsintReconRequest, api_key: str = Depends(verify_api_key)):
-    """Runs passive OSINT infrastructure recon on a public URL without persisting a case."""
+    """Runs passive OSINT infrastructure recon on a public domain or URL without persisting a case."""
     try:
-        return await run_domain_recon(payload.url)
+        report = await run_domain_recon(payload.url)
+        report["correlations"] = correlate_osint_findings(recon_reports=[report])
+        return report
     except SSRFValidationError as exc:
         raise HTTPException(status_code=400, detail=f"SSRF Guard blocked target URL: {exc!s}") from exc
+
+
+@router.post("/osint/ip")
+async def osint_ip_intel(payload: IndicatorRequest, api_key: str = Depends(verify_api_key)):
+    """Runs passive IP, ASN, Geo, RDAP & Shodan InternetDB port/CVE inspection."""
+    try:
+        intel = await run_ip_intel(payload.target)
+        fake_recon = {"domain": intel["ip"], "shodan_internetdb": [intel["shodan_internetdb"]]}
+        intel["correlations"] = correlate_osint_findings(recon_reports=[fake_recon])
+        return intel
+    except SSRFValidationError as exc:
+        raise HTTPException(status_code=400, detail=f"SSRF Guard blocked IP/host: {exc!s}") from exc
+
+
+@router.post("/osint/phone")
+async def osint_phone_inspect(payload: IndicatorRequest, api_key: str = Depends(verify_api_key)):
+    """Normalizes E.164 phone numbers, resolves country prefix, and prepares OSINT pivots."""
+    return inspect_phone_number(payload.target)
+
+
+@router.post("/osint/crypto")
+async def osint_crypto_inspect(payload: IndicatorRequest, api_key: str = Depends(verify_api_key)):
+    """Identifies cryptocurrency wallets (BTC/ETH/SOL/TRX/XMR) and fetches public explorer state."""
+    return await inspect_crypto_address(payload.target)
+
+
+@router.post("/osint/hash")
+async def osint_hash_cve_inspect(payload: IndicatorRequest, api_key: str = Depends(verify_api_key)):
+    """Identifies hashes (MD5/SHA1/SHA256/bcrypt) or CVEs and queries MalwareBazaar / CIRCL CVE."""
+    return await analyze_hash_or_cve(payload.target)
+
+
+@router.post("/osint/dork")
+async def osint_dork_builder(payload: IndicatorRequest, api_key: str = Depends(verify_api_key)):
+    """Builds defensive search-engine, GitHub, and Certificate Transparency OSINT dork suites."""
+    return build_osint_dork_suite(payload.target)
+
+
+@router.post("/osint/run-tool")
+async def osint_run_built_in_tool(
+    payload: RunArsenalToolRequest, api_key: str = Depends(verify_api_key)
+):
+    """Unified SPYDER OSINT runner invoked by any tool card in the 750+ tool catalog."""
+    runner = payload.runner.strip().lower()
+    target = payload.target.strip()
+    if not target:
+        raise HTTPException(status_code=400, detail="Target input is required.")
+    try:
+        if runner == "username":
+            result = await scan_username(
+                target.lstrip("@"), include_hudson_rock=payload.include_hudson_rock
+            )
+        elif runner == "email":
+            result = await scan_email(target, include_hudson_rock=payload.include_hudson_rock)
+        elif runner == "domain":
+            result = await run_domain_recon(target)
+            result["correlations"] = correlate_osint_findings(recon_reports=[result])
+        elif runner == "ip":
+            result = await run_ip_intel(target)
+            fake_recon = {"domain": result["ip"], "shodan_internetdb": [result["shodan_internetdb"]]}
+            result["correlations"] = correlate_osint_findings(recon_reports=[fake_recon])
+        elif runner == "phone":
+            result = inspect_phone_number(target)
+        elif runner == "crypto":
+            result = await inspect_crypto_address(target)
+        elif runner == "hash":
+            result = await analyze_hash_or_cve(target)
+        elif runner == "dork":
+            result = build_osint_dork_suite(target)
+        else:
+            result = await run_identity_pivot(
+                target,
+                namespace=payload.namespace,
+                sync_to_graph=payload.sync_to_graph,
+                include_hudson_rock=payload.include_hudson_rock,
+            )
+    except SSRFValidationError as exc:
+        raise HTTPException(status_code=400, detail=f"SSRF Guard blocked target: {exc!s}") from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    return {
+        "tool_name": payload.tool_name or f"SPYDER {runner.upper()} Engine",
+        "runner": runner,
+        "target": target,
+        "result": result,
+    }
 
 
 @router.post("/osint/username")

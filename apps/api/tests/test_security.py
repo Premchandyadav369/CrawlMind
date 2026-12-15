@@ -30,6 +30,14 @@ def test_ssrf_allows_public_https():
     assert validate_url_safety(url) == url
 
 
+def test_ssrf_normalizes_bare_domain_while_still_blocking_localhost():
+    assert validate_url_safety("example.com") == "https://example.com"
+    with pytest.raises(SSRFValidationError):
+        validate_url_safety("localhost")
+    with pytest.raises(SSRFValidationError):
+        validate_url_safety("127.0.0.1")
+
+
 def test_api_key_enforcement_rejects_invalid_key():
     client = TestClient(app)
     resp = client.post(

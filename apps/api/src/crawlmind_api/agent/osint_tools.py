@@ -1,20 +1,21 @@
 """
-OSINT & Infrastructure Reconnaissance Tools for CrawlMind Detective Mode & J.A.R.V.I.S.
-Provides SSRF-guarded DNS/TLS inspection, robots.txt route discovery,
-security header grading, tech stack fingerprinting, and redacted IOC scanning.
+OSINT & Infrastructure Reconnaissance Tools for SPYDER Detective Mode & J.A.R.V.I.S.
+Provides SSRF-guarded DNS/TLS inspection, IP/RDAP/Shodan InternetDB intelligence,
+phone/crypto/hash/CVE inspection, OSINT dork suite generation, header grading, and IOC scanning.
 """
 
 import asyncio
+import ipaddress
 import re
 import socket
 import ssl
 from typing import Any
-from urllib.parse import urlparse
+from urllib.parse import quote_plus, urlparse
 
 import httpx
 
 from crawlmind_api.core.config import settings
-from crawlmind_api.core.security import validate_url_safety
+from crawlmind_api.core.security import SSRFValidationError, _is_restricted_ip, validate_url_safety
 
 IOC_PATTERNS: list[tuple[str, re.Pattern[str]]] = [
     ("aws_access_key", re.compile(r"\bAKIA[0-9A-Z]{16}\b")),
@@ -163,29 +164,43 @@ async def inspect_robots_hidden_routes(safe_url: str) -> dict[str, Any]:
 
 
 async def fetch_crtsh_subdomains(domain: str, limit: int = 25) -> list[str]:
-    """Queries crt.sh Certificate Transparency JSON logs for subdomains (no API key)."""
+    """Queries crt.sh CT logs (with HackerTarget hostsearch fallback) for subdomains."""
+    subs: set[str] = set()
     url = f"https://crt.sh/?q=%25.{domain}&output=json"
     try:
         async with httpx.AsyncClient(timeout=5.0, verify=settings.VERIFY_SSL) as client:
             resp = await client.get(url, headers={"User-Agent": settings.DEFAULT_USER_AGENT})
-        if resp.status_code != 200:
-            return []
-        entries = resp.json()
-        if not isinstance(entries, list):
-            return []
-        subs: set[str] = set()
-        for item in entries[:250]:
-            if not isinstance(item, dict):
-                continue
-            for line in str(item.get("name_value") or "").splitlines():
-                host = line.strip().lower().lstrip("*.")
-                if host and domain in host and " " not in host:
-                    subs.add(host)
-                    if len(subs) >= limit:
-                        return sorted(subs)
-        return sorted(subs)
+        if resp.status_code == 200:
+            entries = resp.json()
+            if isinstance(entries, list):
+                for item in entries[:250]:
+                    if not isinstance(item, dict):
+                        continue
+                    for line in str(item.get("name_value") or "").splitlines():
+                        host = line.strip().lower().lstrip("*.")
+                        if host and domain in host and " " not in host:
+                            subs.add(host)
+                            if len(subs) >= limit:
+                                return sorted(subs)
     except (httpx.HTTPError, ValueError):
-        return []
+        pass
+
+    if not subs:
+        fallback_url = f"https://api.hackertarget.com/hostsearch/?q={quote_plus(domain)}"
+        try:
+            async with httpx.AsyncClient(timeout=4.5, verify=settings.VERIFY_SSL) as client:
+                fb = await client.get(fallback_url, headers={"User-Agent": settings.DEFAULT_USER_AGENT})
+            if fb.status_code == 200 and "API count exceeded" not in fb.text and "error" not in fb.text.lower()[:30]:
+                for line in fb.text.splitlines():
+                    host = line.split(",", 1)[0].strip().lower()
+                    if host and domain in host and " " not in host:
+                        subs.add(host)
+                        if len(subs) >= limit:
+                            break
+        except httpx.HTTPError:
+            pass
+
+    return sorted(subs)
 
 
 async def fetch_shodan_internetdb(ip: str) -> dict[str, Any]:
@@ -401,4 +416,388 @@ async def run_domain_recon(target_url: str, deep: bool = True) -> dict[str, Any]
         "security_txt": security_txt,
         "wayback_snapshots": wayback_urls,
         "shodan_internetdb": internetdb_reports,
+    }
+
+
+PHONE_COUNTRY_PREFIXES: list[tuple[str, str]] = [
+    ("1", "United States / Canada (NANP)"),
+    ("7", "Russia / Kazakhstan"),
+    ("20", "Egypt"),
+    ("27", "South Africa"),
+    ("30", "Greece"),
+    ("31", "Netherlands"),
+    ("32", "Belgium"),
+    ("33", "France"),
+    ("34", "Spain"),
+    ("39", "Italy"),
+    ("41", "Switzerland"),
+    ("44", "United Kingdom"),
+    ("46", "Sweden"),
+    ("47", "Norway"),
+    ("48", "Poland"),
+    ("49", "Germany"),
+    ("52", "Mexico"),
+    ("54", "Argentina"),
+    ("55", "Brazil"),
+    ("60", "Malaysia"),
+    ("61", "Australia"),
+    ("62", "Indonesia"),
+    ("63", "Philippines"),
+    ("64", "New Zealand"),
+    ("65", "Singapore"),
+    ("66", "Thailand"),
+    ("81", "Japan"),
+    ("82", "South Korea"),
+    ("84", "Vietnam"),
+    ("86", "China"),
+    ("90", "Turkey"),
+    ("91", "India"),
+    ("92", "Pakistan"),
+    ("94", "Sri Lanka"),
+    ("98", "Iran"),
+    ("234", "Nigeria"),
+    ("254", "Kenya"),
+    ("351", "Portugal"),
+    ("353", "Ireland"),
+    ("358", "Finland"),
+    ("380", "Ukraine"),
+    ("420", "Czechia"),
+    ("852", "Hong Kong"),
+    ("886", "Taiwan"),
+    ("966", "Saudi Arabia"),
+    ("971", "United Arab Emirates"),
+    ("972", "Israel"),
+    ("977", "Nepal"),
+]
+PHONE_COUNTRY_PREFIXES.sort(key=lambda item: len(item[0]), reverse=True)
+
+
+async def fetch_rdap_ip(ip: str) -> dict[str, Any]:
+    """Queries public RDAP for IP allocation block, network handle, name, and country."""
+    try:
+        async with httpx.AsyncClient(
+            timeout=5.0, follow_redirects=True, verify=settings.VERIFY_SSL
+        ) as client:
+            resp = await client.get(
+                f"https://rdap.org/ip/{ip}",
+                headers={"User-Agent": settings.DEFAULT_USER_AGENT},
+            )
+        if resp.status_code != 200:
+            return {}
+        data = resp.json()
+        if not isinstance(data, dict):
+            return {}
+        cidrs = data.get("cidr0_cidrs") or []
+        cidr_str = None
+        if isinstance(cidrs, list) and cidrs and isinstance(cidrs[0], dict):
+            v4 = cidrs[0].get("v4prefix") or cidrs[0].get("v6prefix")
+            ln = cidrs[0].get("length")
+            if v4 and ln is not None:
+                cidr_str = f"{v4}/{ln}"
+        return {
+            "handle": data.get("handle"),
+            "name": data.get("name"),
+            "country": data.get("country"),
+            "type": data.get("type"),
+            "cidr": cidr_str,
+            "start_address": data.get("startAddress"),
+            "end_address": data.get("endAddress"),
+        }
+    except (httpx.HTTPError, ValueError):
+        return {}
+
+
+async def run_ip_intel(target_ip_or_host: str) -> dict[str, Any]:
+    """Runs SSRF-safe public IP/ASN/Port/CVE/RDAP intelligence inside SPYDER."""
+    cleaned = target_ip_or_host.strip()
+    if "://" in cleaned:
+        cleaned = urlparse(cleaned).hostname or cleaned
+    cleaned = cleaned.split("/", 1)[0].strip()
+    if not cleaned:
+        raise SSRFValidationError("Missing IP address or hostname.")
+
+    resolved_host: str | None = None
+    try:
+        ip_obj = ipaddress.ip_address(cleaned)
+        ip_str = str(ip_obj)
+    except ValueError:
+        resolved_host = cleaned
+        safe_url = validate_url_safety(cleaned)
+        host = (urlparse(safe_url).hostname or cleaned).lower()
+        try:
+            infos = socket.getaddrinfo(host, None, type=socket.SOCK_STREAM)
+            ip_str = str(infos[0][4][0]).split("%")[0]
+            ip_obj = ipaddress.ip_address(ip_str)
+        except (socket.gaierror, IndexError, ValueError) as exc:
+            raise SSRFValidationError(f"Could not resolve '{cleaned}' to a public IP: {exc}") from exc
+
+    if _is_restricted_ip(ip_obj) and not settings.ALLOW_PRIVATE_IPS:
+        raise SSRFValidationError(f"Target IP '{ip_str}' belongs to a private or reserved range.")
+
+    def _reverse_ptr() -> str | None:
+        try:
+            name, _, _ = socket.gethostbyaddr(ip_str)
+            return name
+        except (socket.herror, socket.gaierror, OSError):
+            return None
+
+    async def _fetch_geo() -> dict[str, Any]:
+        try:
+            async with httpx.AsyncClient(timeout=4.0) as client:
+                r = await client.get(
+                    f"http://ip-api.com/json/{ip_str}?fields=status,country,regionName,city,isp,org,as,asname,reverse,proxy,hosting"
+                )
+            if r.status_code == 200:
+                payload = r.json()
+                if isinstance(payload, dict) and payload.get("status") == "success":
+                    return payload
+        except (httpx.HTTPError, ValueError):
+            pass
+        return {}
+
+    ptr, internetdb, rdap_ip, geo = await asyncio.gather(
+        asyncio.to_thread(_reverse_ptr),
+        fetch_shodan_internetdb(ip_str),
+        fetch_rdap_ip(ip_str),
+        _fetch_geo(),
+    )
+    return {
+        "input": target_ip_or_host.strip(),
+        "resolved_from": resolved_host,
+        "ip": ip_str,
+        "reverse_ptr": ptr or geo.get("reverse"),
+        "shodan_internetdb": internetdb,
+        "rdap": rdap_ip,
+        "geo_asn": geo,
+        "open_ports_count": len(internetdb.get("ports") or []),
+        "cve_count": len(internetdb.get("vulns") or []),
+    }
+
+
+def inspect_phone_number(phone: str) -> dict[str, Any]:
+    """Performs E.164 normalization, country attribution, line-format validation & OSINT pivots."""
+    raw = phone.strip()
+    digits = re.sub(r"\D", "", raw)
+    if len(digits) < 7 or len(digits) > 15:
+        return {
+            "input": raw,
+            "valid_length": False,
+            "error": "Phone numbers require 7 to 15 digits after stripping formatting.",
+        }
+
+    e164 = f"+{digits}"
+    matched_code = None
+    matched_country = "Unknown / Local National Format"
+    if raw.startswith("+") or len(digits) >= 11:
+        for code, region in PHONE_COUNTRY_PREFIXES:
+            if digits.startswith(code):
+                matched_code = f"+{code}"
+                matched_country = region
+                break
+
+    national_number = digits[len(matched_code.lstrip("+")) :] if matched_code else digits
+    likely_type = "Mobile / Direct Line (heuristic)" if 9 <= len(national_number) <= 10 else "Special / Extension / International"
+
+    return {
+        "input": raw,
+        "valid_length": True,
+        "e164": e164,
+        "digits_only": digits,
+        "country_code": matched_code,
+        "country_region": matched_country,
+        "national_number": national_number,
+        "classification": likely_type,
+        "search_formats": list(
+            dict.fromkeys(
+                [
+                    e164,
+                    digits,
+                    f"\"+{digits}\"",
+                    f"\"{national_number}\"",
+                ]
+            )
+        ),
+        "messaging_pivots": [
+            {"platform": "WhatsApp Web Check", "target": f"https://wa.me/{digits}"},
+            {"platform": "Telegram Phone Handle", "target": f"https://t.me/+{digits}"},
+        ],
+    }
+
+
+async def inspect_crypto_address(address: str) -> dict[str, Any]:
+    """Detects blockchain chain format and queries read-only public explorer telemetry."""
+    addr = address.strip()
+    chain = "unknown"
+    valid_format = False
+    balance_info: dict[str, Any] = {}
+
+    if re.fullmatch(r"0x[a-fA-F0-9]{40}", addr):
+        chain = "ethereum_evm"
+        valid_format = True
+        try:
+            async with httpx.AsyncClient(timeout=5.0, verify=settings.VERIFY_SSL) as client:
+                r = await client.post(
+                    "https://cloudflare-eth.com",
+                    json={"jsonrpc": "2.0", "method": "eth_getBalance", "params": [addr, "latest"], "id": 1},
+                )
+                tx_r = await client.post(
+                    "https://cloudflare-eth.com",
+                    json={"jsonrpc": "2.0", "method": "eth_getTransactionCount", "params": [addr, "latest"], "id": 2},
+                )
+            if r.status_code == 200 and isinstance(r.json(), dict) and r.json().get("result"):
+                wei = int(str(r.json()["result"]), 16)
+                balance_info["eth_balance"] = round(wei / 1e18, 6)
+            if tx_r.status_code == 200 and isinstance(tx_r.json(), dict) and tx_r.json().get("result"):
+                balance_info["tx_count"] = int(str(tx_r.json()["result"]), 16)
+        except (httpx.HTTPError, ValueError):
+            balance_info["note"] = "Public EVM RPC temporarily unavailable."
+    elif re.fullmatch(r"(bc1[ac-hj-np-z02-9]{25,60}|[13][a-km-zA-HJ-NP-Z1-9]{25,34})", addr):
+        chain = "bitcoin"
+        valid_format = True
+        try:
+            async with httpx.AsyncClient(timeout=5.0, verify=settings.VERIFY_SSL) as client:
+                r = await client.get(f"https://blockstream.info/api/address/{addr}")
+            if r.status_code == 200:
+                data = r.json() or {}
+                cs = data.get("chain_stats") or {}
+                funded = int(cs.get("funded_txo_sum") or 0)
+                spent = int(cs.get("spent_txo_sum") or 0)
+                balance_info = {
+                    "btc_balance": round((funded - spent) / 1e8, 8),
+                    "total_received_btc": round(funded / 1e8, 8),
+                    "tx_count": int(cs.get("tx_count") or 0),
+                }
+        except (httpx.HTTPError, ValueError):
+            balance_info["note"] = "Blockstream read-only API temporarily unavailable."
+    elif re.fullmatch(r"T[A-Za-z1-9]{33}", addr):
+        chain = "tron"
+        valid_format = True
+    elif re.fullmatch(r"[48][0-9AB][1-9A-HJ-NP-Za-km-z]{93}", addr):
+        chain = "monero"
+        valid_format = True
+    elif re.fullmatch(r"[1-9A-HJ-NP-Za-km-z]{32,44}", addr):
+        chain = "solana_base58_candidate"
+        valid_format = True
+
+    return {
+        "address": addr,
+        "chain": chain,
+        "valid_format": valid_format,
+        "telemetry": balance_info,
+    }
+
+
+async def analyze_hash_or_cve(indicator: str) -> dict[str, Any]:
+    """Identifies hash algorithms / CVEs and queries live public threat-intel metadata."""
+    val = indicator.strip()
+    cve_match = re.fullmatch(r"CVE-\d{4}-\d{4,7}", val, re.IGNORECASE)
+    if cve_match:
+        cve_id = val.upper()
+        details: dict[str, Any] = {}
+        try:
+            async with httpx.AsyncClient(timeout=5.0, verify=settings.VERIFY_SSL) as client:
+                r = await client.get(f"https://cve.circl.ai/api/cve/{cve_id}")
+            if r.status_code == 200 and isinstance(r.json(), dict):
+                data = r.json()
+                details = {
+                    "cvss": data.get("cvss") or data.get("cvss3"),
+                    "summary": data.get("summary") or (data.get("descriptions") or [{}])[0].get("value"),
+                    "published": data.get("Published"),
+                    "cwe": data.get("cwe"),
+                    "references": (data.get("references") or [])[:8],
+                }
+        except (httpx.HTTPError, ValueError, IndexError, AttributeError):
+            pass
+        return {
+            "indicator": cve_id,
+            "kind": "cve",
+            "details": details,
+        }
+
+    candidates: list[str] = []
+    if re.fullmatch(r"[a-fA-F0-9]{32}", val):
+        candidates = ["MD5", "NTLM", "LM", "MD4"]
+    elif re.fullmatch(r"[a-fA-F0-9]{40}", val):
+        candidates = ["SHA-1", "RIPEMD-160"]
+    elif re.fullmatch(r"[a-fA-F0-9]{64}", val):
+        candidates = ["SHA-256", "SHA3-256", "BLAKE2s"]
+    elif re.fullmatch(r"[a-fA-F0-9]{128}", val):
+        candidates = ["SHA-512", "SHA3-512", "Whirlpool"]
+    elif re.fullmatch(r"\$2[aby]\$\d{2}\$[./A-Za-z0-9]{53}", val):
+        candidates = ["bcrypt"]
+
+    threat_intel: dict[str, Any] = {}
+    if any(c in ("MD5", "SHA-1", "SHA-256") for c in candidates):
+        try:
+            async with httpx.AsyncClient(timeout=4.5, verify=settings.VERIFY_SSL) as client:
+                r = await client.post(
+                    "https://mb-api.abuse.ch/api/v1/",
+                    data={"query": "get_info", "hash": val},
+                    headers={"User-Agent": settings.DEFAULT_USER_AGENT},
+                )
+            if r.status_code == 200 and isinstance(r.json(), dict):
+                payload = r.json()
+                threat_intel = {
+                    "source": "MalwareBazaar (abuse.ch)",
+                    "query_status": payload.get("query_status"),
+                    "hits": (payload.get("data") or [])[:3],
+                }
+        except (httpx.HTTPError, ValueError):
+            threat_intel = {"source": "MalwareBazaar (abuse.ch)", "query_status": "unavailable"}
+
+    return {
+        "indicator": val,
+        "kind": "hash" if candidates else "unknown",
+        "length": len(val),
+        "possible_algorithms": candidates,
+        "threat_intel": threat_intel,
+    }
+
+
+def build_osint_dork_suite(target: str) -> dict[str, Any]:
+    """Builds defensive search-engine, code, cert, and archive dorks + instant links for a target."""
+    cleaned = target.strip()
+    if "://" in cleaned:
+        domain = (urlparse(cleaned).hostname or cleaned).lower()
+    else:
+        domain = cleaned.split("/", 1)[0].strip().lower()
+
+    groups: list[dict[str, Any]] = [
+        {
+            "category": "Exposed Documents & Indexes",
+            "queries": [
+                f"site:{domain} filetype:pdf OR filetype:xlsx OR filetype:docx",
+                f'site:{domain} intitle:"index of"',
+                f"site:{domain} ext:xml OR ext:json OR ext:txt",
+            ],
+        },
+        {
+            "category": "Auth, APIs & Configuration Surface",
+            "queries": [
+                f"site:{domain} inurl:login OR inurl:admin OR inurl:portal",
+                f"site:{domain} inurl:api OR inurl:swagger OR inurl:graphql",
+                f'site:{domain} intext:"security.txt" OR inurl:.well-known',
+            ],
+        },
+        {
+            "category": "Code Repositories & Email Mentions",
+            "queries": [
+                f'site:github.com "{domain}"',
+                f'site:pastebin.com "{domain}"',
+                f'"@{domain}"',
+            ],
+        },
+        {
+            "category": "Subdomains & Historical Archives",
+            "queries": [
+                f"site:*.{domain} -www",
+                f"https://crt.sh/?q=%25.{domain}",
+                f"https://web.archive.org/cdx/search/cdx?url={domain}/*&output=json",
+            ],
+        },
+    ]
+    return {
+        "target": target.strip(),
+        "domain": domain,
+        "dork_groups": groups,
     }

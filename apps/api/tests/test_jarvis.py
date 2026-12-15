@@ -32,18 +32,18 @@ def test_jarvis_graph_path_and_rag_intelligence():
     with TestClient(app) as client:
         path_resp = client.post(
             "/api/v1/jarvis/command",
-            json={"command": "Find path between CrawlMind and Docker"},
+            json={"command": "Find path between SPYDER and Docker"},
         )
         assert path_resp.status_code == 200
         path_data = path_resp.json()
         assert path_data["intent"] == "GRAPH_ANALYTICS"
-        assert "CrawlMind" in path_data["reply"]
+        assert "SPYDER" in path_data["reply"]
         assert "Docker" in path_data["reply"]
 
         rag_resp = client.post(
             "/api/v1/jarvis/command",
             json={
-                "command": "Explain CrawlMind architecture and hybrid RAG",
+                "command": "Explain SPYDER architecture and hybrid RAG",
                 "session_id": path_data["session_id"],
             },
         )
@@ -78,12 +78,12 @@ def test_jarvis_osint_recon_and_neighbor_expansion():
 
         nbr_resp = client.post(
             "/api/v1/jarvis/command",
-            json={"command": "Show neighbors of CrawlMind"},
+            json={"command": "Show neighbors of SPYDER"},
         )
         assert nbr_resp.status_code == 200
         nbr_data = nbr_resp.json()
         assert nbr_data["intent"] == "GRAPH_ANALYTICS"
-        assert "CrawlMind" in nbr_data["reply"]
+        assert "SPYDER" in nbr_data["reply"]
 
 
 def test_jarvis_identity_scans_and_arsenal():
@@ -133,3 +133,19 @@ def test_jarvis_identity_scans_and_arsenal():
         assert a_resp.status_code == 200
         assert a_resp.json()["intent"] == "OSINT_ARSENAL"
         assert "OSINT Arsenal" in a_resp.json()["reply"]
+
+        dork_resp = client.post(
+            "/api/v1/jarvis/command",
+            json={"command": "Build dork queries for github.com"},
+        )
+        assert dork_resp.status_code == 200
+        assert dork_resp.json()["intent"] == "OSINT_DORKS"
+        assert "github.com" in dork_resp.json()["reply"]
+
+        cve_resp = client.post(
+            "/api/v1/jarvis/command",
+            json={"command": "Analyze d41d8cd98f00b204e9800998ecf8427e"},
+        )
+        assert cve_resp.status_code == 200
+        assert cve_resp.json()["intent"] == "THREAT_HASH_CVE"
+        assert "MD5" in cve_resp.json()["reply"]

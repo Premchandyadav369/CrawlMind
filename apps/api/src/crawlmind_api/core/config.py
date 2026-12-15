@@ -1,13 +1,13 @@
 """
-Configuration Management for CrawlMind Enterprise Backend.
+Configuration Management for SPYDER Enterprise Intelligence Backend.
 """
 
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
 class Settings(BaseSettings):
-    PROJECT_NAME: str = "CrawlMind Engine"
-    VERSION: str = "1.2.0"
+    PROJECT_NAME: str = "SPYDER Intelligence Engine"
+    VERSION: str = "2.0.0"
     ENVIRONMENT: str = "production"
     DEBUG: bool = False
 
@@ -29,7 +29,7 @@ class Settings(BaseSettings):
     MAX_PAGES_PER_JOB: int = 500
     MAX_RESPONSE_BYTES: int = 5 * 1024 * 1024  # 5 MB per page
     CRAWL_DELAY_SECONDS: float = 0.5
-    DEFAULT_USER_AGENT: str = "CrawlMindBot/1.2 (+https://github.com/Premchandyadav369/CrawlMind)"
+    DEFAULT_USER_AGENT: str = "SPYDERBot/2.0 (+https://github.com/Premchandyadav369/CrawlMind)"
 
     # RAG & Vector Engine
     EMBEDDING_DIMENSION: int = 384

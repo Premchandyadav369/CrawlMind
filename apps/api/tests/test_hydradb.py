@@ -104,11 +104,11 @@ def test_hydradb_status_and_sync_endpoints(monkeypatch):
         sync_resp = client.post("/api/v1/graph/hydradb/sync")
         assert sync_resp.status_code == 503
 
-        nbr_resp = client.get("/api/v1/graph/neighbors", params={"entity": "CrawlMind"})
+        nbr_resp = client.get("/api/v1/graph/neighbors", params={"entity": "SPYDER"})
         assert nbr_resp.status_code == 200
-        assert nbr_resp.json()["entity"] == "CrawlMind"
+        assert nbr_resp.json()["entity"] == "SPYDER"
 
-        prefix_resp = client.get("/api/v1/graph/hydradb/prefix", params={"prefix": "Crawl"})
+        prefix_resp = client.get("/api/v1/graph/hydradb/prefix", params={"prefix": "SPY"})
         assert prefix_resp.status_code == 200
         assert prefix_resp.json()["engine"] == "networkx-fallback"
 

@@ -1,5 +1,5 @@
 """
-Enterprise FastAPI Application Instance for CrawlMind.
+Enterprise FastAPI Application Instance for SPYDER.
 """
 
 from collections.abc import AsyncIterator
@@ -29,41 +29,53 @@ from crawlmind_api.routers import (
 
 
 def _seed_demo_knowledge_if_empty() -> None:
-    """Seed baseline demonstration entries only when both stores are empty."""
+    """Seed baseline SPYDER demonstration entries when stores are empty."""
     if knowledge_graph_store.graph.number_of_nodes() == 0:
         demo_triples = [
-            EntityTriple("CrawlMind", "uses", "FastAPI"),
-            EntityTriple("CrawlMind", "uses", "NextJS"),
-            EntityTriple("CrawlMind", "implements", "HybridRAG"),
+            EntityTriple("SPYDER", "uses", "FastAPI"),
+            EntityTriple("SPYDER", "uses", "NextJS"),
+            EntityTriple("SPYDER", "implements", "HybridRAG"),
             EntityTriple("HybridRAG", "combines", "BM25"),
             EntityTriple("HybridRAG", "combines", "VectorStore"),
-            EntityTriple("CrawlMind", "builds", "KnowledgeGraph"),
-            EntityTriple("CrawlMind", "runs on", "Vercel"),
-            EntityTriple("CrawlMind", "runs on", "Docker"),
+            EntityTriple("SPYDER", "builds", "KnowledgeGraph"),
+            EntityTriple("SPYDER", "persists_to", "HydraDB"),
+            EntityTriple("SPYDER", "runs on", "Vercel"),
+            EntityTriple("SPYDER", "runs on", "Docker"),
         ]
         knowledge_graph_store.add_triples(demo_triples)
+    elif knowledge_graph_store.graph.has_node("CrawlMind") and not knowledge_graph_store.graph.has_node("SPYDER"):
+        knowledge_graph_store.add_triples(
+            [
+                EntityTriple("SPYDER", "uses", "FastAPI"),
+                EntityTriple("SPYDER", "uses", "NextJS"),
+                EntityTriple("SPYDER", "implements", "HybridRAG"),
+                EntityTriple("SPYDER", "builds", "KnowledgeGraph"),
+                EntityTriple("SPYDER", "persists_to", "HydraDB"),
+                EntityTriple("SPYDER", "runs on", "Docker"),
+            ]
+        )
 
     if vector_store.count == 0:
         demo_chunks = [
             DocumentChunk(
                 chunk_id="chk_demo_001",
-                doc_url="https://crawlmind.io/docs/architecture",
-                title="CrawlMind Architecture Overview",
+                doc_url="https://spyder.intel/docs/architecture",
+                title="SPYDER Architecture Overview",
                 text=(
-                    "CrawlMind combines asynchronous URL crawling with SSRF protection, "
-                    "hybrid BM25 dense vector retrieval, and automated knowledge graph extraction."
+                    "SPYDER combines asynchronous OSINT intelligence and URL crawling with SSRF protection, "
+                    "hybrid BM25 dense vector retrieval, HydraDB graph analytics, and multi-source correlation."
                 ),
                 start_char=0,
-                end_char=160,
+                end_char=180,
                 chunk_index=0,
             ),
             DocumentChunk(
                 chunk_id="chk_demo_002",
-                doc_url="https://crawlmind.io/docs/vercel-deployment",
-                title="Vercel Serverless Deployment Guide",
+                doc_url="https://spyder.intel/docs/vercel-deployment",
+                title="Vercel & Docker Deployment Guide",
                 text=(
-                    "Deploying CrawlMind to Vercel requires configuring vercel.json for monorepo "
-                    "routing between Next.js App Router and Python serverless API functions."
+                    "Deploying SPYDER to Vercel or Docker routes requests cleanly between the Next.js "
+                    "App Router UI and the Python FastAPI OSINT + HydraDB orchestration API."
                 ),
                 start_char=0,
                 end_char=170,
@@ -87,7 +99,7 @@ async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
 app = FastAPI(
     title=settings.PROJECT_NAME,
     version=settings.VERSION,
-    description="Enterprise Web Intelligence, Legal Crawling & AI Research Platform API.",
+    description="SPYDER Enterprise OSINT, Web Intelligence & AI Research Platform API.",
     docs_url="/docs",
     redoc_url="/redoc",
     lifespan=lifespan,

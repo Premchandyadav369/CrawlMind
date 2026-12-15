@@ -380,3 +380,41 @@ def test_spiderfoot_correlations_and_social_analyzer_scoring():
     assert "weak_email_auth" in rule_ids
     assert "ioc_secret_exposure" in rule_ids
     assert findings[0]["risk"] == "HIGH"
+
+
+def test_builtin_spyder_osint_runners_and_arsenal_mapping():
+    with TestClient(app) as client:
+        ars = client.get("/api/v1/detective/osint/arsenal", params={"limit": 50})
+        assert ars.status_code == 200
+        tools = ars.json()["tools"]
+        assert len(tools) > 0
+        assert all(t.get("spyder_runner") for t in tools)
+
+        phone_resp = client.post("/api/v1/detective/osint/phone", json={"target": "+14155552671"})
+        assert phone_resp.status_code == 200
+        assert phone_resp.json()["valid_length"] is True
+        assert phone_resp.json()["country_code"] == "+1"
+
+        dork_resp = client.post("/api/v1/detective/osint/dork", json={"target": "example.org"})
+        assert dork_resp.status_code == 200
+        assert dork_resp.json()["domain"] == "example.org"
+        assert len(dork_resp.json()["dork_groups"]) >= 4
+
+        run_phone = client.post(
+            "/api/v1/detective/osint/run-tool",
+            json={"runner": "phone", "target": "+919876543210", "tool_name": "PhoneInfoga"},
+        )
+        assert run_phone.status_code == 200
+        assert run_phone.json()["runner"] == "phone"
+        assert run_phone.json()["result"]["country_code"] == "+91"
+
+        run_hash = client.post(
+            "/api/v1/detective/osint/run-tool",
+            json={"runner": "hash", "target": "d41d8cd98f00b204e9800998ecf8427e"},
+        )
+        assert run_hash.status_code == 200
+        assert "MD5" in run_hash.json()["result"]["possible_algorithms"]
+
+        ip_ssrf = client.post("/api/v1/detective/osint/ip", json={"target": "127.0.0.1"})
+        assert ip_ssrf.status_code == 400
+        assert "SSRF" in ip_ssrf.json()["detail"]

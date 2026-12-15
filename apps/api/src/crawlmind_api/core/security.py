@@ -3,6 +3,7 @@ Enterprise Security Module: SSRF Protection, URL Sanitization, and Auth.
 """
 
 import ipaddress
+import re
 import socket
 from urllib.parse import urlparse
 
@@ -13,10 +14,25 @@ from crawlmind_api.core.config import settings
 from crawlmind_api.core.workspace import workspace_manager
 
 API_KEY_HEADER = APIKeyHeader(name="X-API-Key", auto_error=False)
+_EXPLICIT_SCHEME_RE = re.compile(r"^[a-zA-Z][a-zA-Z0-9+.-]*://")
+_UNSAFE_PSEUDO_SCHEME_RE = re.compile(r"^(javascript|data|file|vbscript|ftp):", re.IGNORECASE)
 
 
 class SSRFValidationError(Exception):
     """Raised when a URL points to an illegal or private network target."""
+
+
+def normalize_target_url(raw_url: str) -> str:
+    """Normalizes bare domains (e.g. 'example.com') to HTTPS while preserving explicit schemes."""
+    cleaned = raw_url.strip()
+    if not cleaned:
+        raise SSRFValidationError("Missing target URL or domain.")
+    if _UNSAFE_PSEUDO_SCHEME_RE.match(cleaned) and not _EXPLICIT_SCHEME_RE.match(cleaned):
+        return cleaned
+    if not _EXPLICIT_SCHEME_RE.match(cleaned):
+        cleaned = cleaned.lstrip("/")
+        cleaned = f"https://{cleaned}"
+    return cleaned
 
 
 def _is_restricted_ip(ip_obj: ipaddress.IPv4Address | ipaddress.IPv6Address) -> bool:
@@ -37,8 +53,9 @@ def validate_url_safety(url: str) -> str:
     """
     Validates that a URL does not target localhost, private IP ranges (RFC 1918),
     IPv6 local/loopback ranges, cloud metadata endpoints, or invalid schemes.
+    Bare public domains like 'example.com' are normalized to 'https://example.com'.
     """
-    cleaned_url = url.strip()
+    cleaned_url = normalize_target_url(url)
     parsed = urlparse(cleaned_url)
     if parsed.scheme not in ("http", "https"):
         raise SSRFValidationError(
