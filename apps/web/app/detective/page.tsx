@@ -3,22 +3,100 @@
 import { useCallback, useEffect, useState } from 'react';
 import {
   AlertCircle,
+  Copy,
   Download,
   ExternalLink,
   FolderSearch,
+  Globe,
   Play,
   RefreshCw,
+  Terminal,
   Trash2,
 } from 'lucide-react';
 import {
   apiFetch,
+  type ArsenalTool,
   type DetectiveCaseSummary,
   type DetectiveDossier,
   type IdentityPivotResponse,
   type OsintArsenalResponse,
+  type RunOsintToolResponse,
 } from '../../lib/api';
 
 type BucketTab = 'evidence' | 'domains' | 'entities' | 'contacts' | 'assets' | 'security' | 'osint';
+type OsintRunnerKey = 'domain' | 'username' | 'email' | 'ip' | 'phone' | 'crypto' | 'hash' | 'dork' | 'pivot';
+
+const OSINT_RUNNERS: {
+  key: OsintRunnerKey;
+  label: string;
+  placeholder: string;
+  example: string;
+  description: string;
+}[] = [
+  {
+    key: 'domain',
+    label: 'Domain & Subdomains',
+    placeholder: 'github.com or https://example.org',
+    example: 'github.com',
+    description: 'CT subdomains (crt.sh + fallback), RDAP registration, DoH MX/SPF/DMARC, TLS, security headers & Shodan InternetDB',
+  },
+  {
+    key: 'username',
+    label: 'Username Scanner',
+    placeholder: 'torvalds',
+    example: 'torvalds',
+    description: 'User-Scanner + Social-Analyzer confidence scoring across GitHub, npm, PyPI, GitLab, Reddit & public profiles',
+  },
+  {
+    key: 'email',
+    label: 'Email (Holehe)',
+    placeholder: 'security@github.com',
+    example: 'security@github.com',
+    description: 'Holehe-style registration footprint, MX/SPF verification, PGP keyserver, Gravatar & optional Hudson Rock breach lookup',
+  },
+  {
+    key: 'ip',
+    label: 'IP / ASN / Ports',
+    placeholder: '1.1.1.1 or domain host',
+    example: '1.1.1.1',
+    description: 'Public RDAP network allocation, Geo/ASN org, reverse PTR, Shodan InternetDB open ports, CPEs & CVEs',
+  },
+  {
+    key: 'phone',
+    label: 'Phone Inspector',
+    placeholder: '+14155552671',
+    example: '+14155552671',
+    description: 'E.164 normalization, country calling code attribution, line format classification & safe messaging pivots',
+  },
+  {
+    key: 'crypto',
+    label: 'Crypto Wallet',
+    placeholder: '0xd8dA6BF26964aF9D7eEd9e03E53415D37aA96045 or bc1...',
+    example: '0xd8dA6BF26964aF9D7eEd9e03E53415D37aA96045',
+    description: 'BTC / ETH / SOL / TRX / XMR wallet detection + live read-only public blockchain balance & tx count',
+  },
+  {
+    key: 'hash',
+    label: 'Hash & CVE Intel',
+    placeholder: 'CVE-2024-3094 or SHA-256 / MD5 hash',
+    example: 'CVE-2024-3094',
+    description: 'Cryptographic hash identification + MalwareBazaar lookup, or live CIRCL CVE severity & description lookup',
+  },
+  {
+    key: 'dork',
+    label: 'OSINT Dorks',
+    placeholder: 'github.com',
+    example: 'github.com',
+    description: 'Generates categorized exposed-document, API surface, code leak & CT/archive OSINT dork queries',
+  },
+  {
+    key: 'pivot',
+    label: 'Smart Cross-Pivot',
+    placeholder: 'octocat or security@github.com',
+    example: 'octocat',
+    description: 'Auto-runs recursive email/handle discovery and syncs discovered identity edges into SPYDER Graph & HydraDB',
+  },
+];
 
 export default function DetectivePage() {
   const [cases, setCases] = useState<DetectiveCaseSummary[]>([]);
@@ -42,7 +120,15 @@ export default function DetectivePage() {
   const [launching, setLaunching] = useState(false);
   const [caseFeedback, setCaseFeedback] = useState<string | null>(null);
 
-  // Standalone Identity & Awesome OSINT Arsenal Lab
+  // Unified SPYDER OSINT Workbench + Arsenal Lab
+  const [selectedRunner, setSelectedRunner] = useState<OsintRunnerKey>('domain');
+  const [workbenchTarget, setWorkbenchTarget] = useState('');
+  const [activeArsenalTool, setActiveArsenalTool] = useState<ArsenalTool | null>(null);
+  const [runningWorkbench, setRunningWorkbench] = useState(false);
+  const [workbenchError, setWorkbenchError] = useState<string | null>(null);
+  const [workbenchResult, setWorkbenchResult] = useState<RunOsintToolResponse | null>(null);
+  const [copiedQuery, setCopiedQuery] = useState<string | null>(null);
+
   const [identityTarget, setIdentityTarget] = useState('');
   const [includeHudson, setIncludeHudson] = useState(false);
   const [pivoting, setPivoting] = useState(false);
@@ -202,6 +288,52 @@ export default function DetectivePage() {
     }
   };
 
+  const executeWorkbenchTool = async (
+    runnerKey: OsintRunnerKey,
+    targetValue: string,
+    toolName?: string
+  ) => {
+    const cleaned = targetValue.trim();
+    if (!cleaned) return;
+    setRunningWorkbench(true);
+    setWorkbenchError(null);
+    try {
+      const res = await apiFetch<RunOsintToolResponse>('/api/v1/detective/osint/run-tool', {
+        method: 'POST',
+        body: JSON.stringify({
+          runner: runnerKey,
+          target: cleaned,
+          tool_name: toolName || '',
+          sync_to_graph: true,
+          include_hudson_rock: includeHudson,
+        }),
+      });
+      setWorkbenchResult(res);
+    } catch (err) {
+      setWorkbenchError(err instanceof Error ? err.message : 'OSINT module execution failed');
+    } finally {
+      setRunningWorkbench(false);
+    }
+  };
+
+  const handleWorkbenchSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    await executeWorkbenchTool(selectedRunner, workbenchTarget, activeArsenalTool?.name);
+  };
+
+  const handleActivateArsenalTool = (tool: ArsenalTool) => {
+    const runner = (tool.spyder_runner as OsintRunnerKey) || 'pivot';
+    const runnerMeta = OSINT_RUNNERS.find((r) => r.key === runner) || OSINT_RUNNERS[0];
+    setSelectedRunner(runner);
+    setActiveArsenalTool(tool);
+    setWorkbenchError(null);
+    if (!workbenchTarget.trim()) {
+      setWorkbenchTarget(tool.spyder_placeholder || runnerMeta.example);
+    }
+    const el = document.getElementById('osint-workbench');
+    el?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  };
+
   const handleIdentityPivotSearch = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!identityTarget.trim()) return;
@@ -231,10 +363,10 @@ export default function DetectivePage() {
       <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4 border-b border-[#ededed]/[0.08] pb-6">
         <div>
           <h1 className="text-2xl font-medium tracking-tight text-[#ededed]">
-            Detective Mode &amp; OSINT Studio
+            SPYDER Detective Mode &amp; OSINT Studio
           </h1>
           <p className="text-sm text-[#a1a1a6] mt-1">
-            Investigate any website, username, or email in its own isolated case—organizing domains, hidden routes, security risks, social profiles, and HydraDB connections automatically
+            Execute Domain, IP/Shodan/RDAP, Username, Holehe Email, Phone, Crypto, CVE/Hash, and Dork OSINT directly inside SPYDER, or run isolated multi-domain investigations synced to HydraDB
           </p>
         </div>
 
@@ -257,6 +389,217 @@ export default function DetectivePage() {
           <span>{error}</span>
         </div>
       )}
+
+      {/* SPYDER Interactive All-in-One OSINT Workbench */}
+      <section id="osint-workbench" className="surface-card rounded-xl p-6 space-y-4" aria-labelledby="workbench-heading">
+        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#ededed]/[0.08] pb-3">
+          <div className="flex items-center gap-2">
+            <Terminal className="h-4 w-4 text-[#3b82f6]" strokeWidth={1.5} aria-hidden="true" />
+            <div>
+              <h2 id="workbench-heading" className="text-base font-medium text-[#ededed]">
+                SPYDER Built-In OSINT Execution Workbench
+              </h2>
+              <p className="text-xs text-[#85858b]">
+                All OSINT scanners run natively inside SPYDER (no external terminal required)
+              </p>
+            </div>
+          </div>
+          {activeArsenalTool && (
+            <span className="inline-flex items-center gap-2 text-xs font-mono px-2.5 py-1 rounded bg-[#3b82f6]/15 border border-[#3b82f6]/30 text-[#ededed]">
+              <Globe className="h-3.5 w-3.5 text-[#3b82f6]" />
+              <span>Loaded Arsenal Tool: {activeArsenalTool.name}</span>
+              <button
+                type="button"
+                onClick={() => setActiveArsenalTool(null)}
+                className="text-[#85858b] hover:text-[#ededed]"
+              >
+                ×
+              </button>
+            </span>
+          )}
+        </div>
+
+        {/* Runner Selector Tabs */}
+        <div className="flex flex-wrap gap-1.5" role="tablist" aria-label="OSINT Module Runners">
+          {OSINT_RUNNERS.map((runner) => {
+            const active = selectedRunner === runner.key;
+            return (
+              <button
+                key={runner.key}
+                type="button"
+                role="tab"
+                aria-selected={active}
+                onClick={() => {
+                  setSelectedRunner(runner.key);
+                  setWorkbenchError(null);
+                }}
+                className={`h-8 px-3 rounded-lg text-xs font-medium border transition-colors ${
+                  active
+                    ? 'bg-[#3b82f6] text-white border-[#3b82f6]'
+                    : 'bg-[#19191b] text-[#a1a1a6] border-[#ededed]/[0.08] hover:text-[#ededed]'
+                }`}
+              >
+                {runner.label}
+              </button>
+            );
+          })}
+        </div>
+
+        <p className="text-xs text-[#a1a1a6]">
+          {OSINT_RUNNERS.find((r) => r.key === selectedRunner)?.description}
+        </p>
+
+        <form onSubmit={handleWorkbenchSubmit} className="space-y-3">
+          <div className="flex flex-col sm:flex-row gap-2.5">
+            <input
+              type="text"
+              required
+              autoCorrect="off"
+              autoCapitalize="none"
+              spellCheck={false}
+              placeholder={OSINT_RUNNERS.find((r) => r.key === selectedRunner)?.placeholder}
+              value={workbenchTarget}
+              onChange={(e) => setWorkbenchTarget(e.target.value)}
+              className="flex-1 h-10 px-3.5 rounded-lg bg-[#232325] border border-[#ededed]/[0.1] text-sm font-mono text-[#ededed] placeholder-[#85858b]"
+            />
+            <button
+              type="button"
+              onClick={() => {
+                const ex = OSINT_RUNNERS.find((r) => r.key === selectedRunner)?.example || 'github.com';
+                setWorkbenchTarget(ex);
+                executeWorkbenchTool(selectedRunner, ex, activeArsenalTool?.name);
+              }}
+              disabled={runningWorkbench}
+              className="btn-secondary h-10 px-3.5 rounded-lg text-xs font-medium whitespace-nowrap disabled:opacity-50"
+            >
+              Try example
+            </button>
+            <button
+              type="submit"
+              disabled={runningWorkbench}
+              className="btn-primary h-10 px-5 rounded-lg text-xs font-medium inline-flex items-center justify-center gap-2 whitespace-nowrap disabled:opacity-50"
+            >
+              <Play className="h-3.5 w-3.5" strokeWidth={1.5} aria-hidden="true" />
+              <span>{runningWorkbench ? 'Running in SPYDER...' : 'Run in SPYDER'}</span>
+            </button>
+          </div>
+        </form>
+
+        {workbenchError && (
+          <div role="alert" className="p-3 rounded-lg bg-[#e5484d]/10 border border-[#e5484d]/30 text-xs text-[#ededed]">
+            {workbenchError}
+          </div>
+        )}
+
+        {workbenchResult && (
+          <div className="p-4 rounded-xl bg-[#141415] border border-[#ededed]/[0.08] space-y-3 text-xs">
+            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#ededed]/[0.08] pb-2">
+              <div className="font-mono text-[#ededed]">
+                <span className="text-[#4cc38a]">{workbenchResult.tool_name}</span> · target{' '}
+                <span className="text-[#3b82f6]">{workbenchResult.target}</span>
+              </div>
+              <span className="text-[11px] font-mono text-[#85858b] uppercase">
+                runner: {workbenchResult.runner}
+              </span>
+            </div>
+
+            {workbenchResult.runner === 'domain' && (
+              <div className="space-y-2">
+                <div className="flex flex-wrap gap-3 font-mono text-[#a1a1a6]">
+                  <span>HTTP: {String((workbenchResult.result as Record<string, unknown>).http_status ?? 'N/A')}</span>
+                  <span>
+                    Header Grade:{' '}
+                    <strong className="text-[#4cc38a]">
+                      {String(((workbenchResult.result.security_posture as Record<string, unknown>) || {}).grade ?? 'N/A')}
+                    </strong>
+                  </span>
+                  <span>
+                    Subdomains: {Array.isArray(workbenchResult.result.ct_subdomains) ? workbenchResult.result.ct_subdomains.length : 0}
+                  </span>
+                </div>
+                {Array.isArray(workbenchResult.result.ct_subdomains) && workbenchResult.result.ct_subdomains.length > 0 && (
+                  <div className="font-mono text-[#3b82f6]">
+                    {(workbenchResult.result.ct_subdomains as string[]).slice(0, 12).join(', ')}
+                  </div>
+                )}
+              </div>
+            )}
+
+            {workbenchResult.runner === 'username' && (
+              <div className="flex flex-wrap gap-1.5">
+                {((workbenchResult.result.found_profiles as { site: string; url: string; score?: number }[]) || []).map((p) => (
+                  <a
+                    key={p.site}
+                    href={p.url}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="px-2.5 py-1 rounded bg-[#232325] border border-[#ededed]/[0.08] font-mono text-[#3b82f6] hover:underline"
+                  >
+                    {p.site} {typeof p.score === 'number' ? `(${p.score}%)` : ''}
+                  </a>
+                ))}
+                {(!Array.isArray(workbenchResult.result.found_profiles) || workbenchResult.result.found_profiles.length === 0) && (
+                  <span className="text-[#85858b]">No matching public profiles detected.</span>
+                )}
+              </div>
+            )}
+
+            {workbenchResult.runner === 'email' && (
+              <div className="space-y-2">
+                <div className="font-mono text-[#a1a1a6]">
+                  Provider: {String(workbenchResult.result.mail_provider ?? 'unknown')} · Disposable:{' '}
+                  {String(workbenchResult.result.is_disposable ?? false)} · Hits:{' '}
+                  {String(workbenchResult.result.registered_count ?? 0)}
+                </div>
+                <div className="flex flex-wrap gap-1.5">
+                  {((workbenchResult.result.checks as { service: string; exists: boolean }[]) || []).map((c) => (
+                    <span
+                      key={c.service}
+                      className={`px-2 py-1 rounded font-mono border ${
+                        c.exists
+                          ? 'bg-[#4cc38a]/15 border-[#4cc38a]/35 text-[#4cc38a]'
+                          : 'bg-[#232325] border-[#ededed]/[0.06] text-[#85858b]'
+                      }`}
+                    >
+                      {c.service}: {c.exists ? 'FOUND' : 'no'}
+                    </span>
+                  ))}
+                </div>
+              </div>
+            )}
+
+            {workbenchResult.runner === 'dork' && Array.isArray(workbenchResult.result.dork_groups) && (
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5">
+                {(workbenchResult.result.dork_groups as { category: string; queries: string[] }[]).map((grp) => (
+                  <div key={grp.category} className="p-3 rounded-lg bg-[#0f0f10] border border-[#ededed]/[0.06] space-y-1.5">
+                    <div className="font-medium text-[#ededed]">{grp.category}</div>
+                    {grp.queries.map((q) => (
+                      <div key={q} className="flex items-center justify-between gap-2 font-mono text-[11px] text-[#a1a1a6]">
+                        <span className="truncate">{q}</span>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            navigator.clipboard?.writeText(q);
+                            setCopiedQuery(q);
+                          }}
+                          className="shrink-0 text-[#3b82f6] hover:underline inline-flex items-center gap-1"
+                        >
+                          <Copy className="h-3 w-3" />
+                          <span>{copiedQuery === q ? 'Copied' : 'Copy'}</span>
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+                ))}
+              </div>
+            )}
+
+            <pre className="p-3 rounded-lg bg-[#0a0a0b] border border-[#ededed]/[0.06] text-[11px] font-mono text-[#a1a1a6] overflow-x-auto max-h-60">
+              {JSON.stringify(workbenchResult.result, null, 2)}
+            </pre>
+          </div>
+        )}
+      </section>
 
       {/* Top Layout: New Investigation Launcher + Case List */}
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
@@ -313,7 +656,7 @@ export default function DetectivePage() {
                 autoCorrect="off"
                 autoCapitalize="none"
                 spellCheck={false}
-                placeholder="https://example.org"
+                placeholder="example.org or https://example.org"
                 value={targetsRaw}
                 onChange={(e) => setTargetsRaw(e.target.value)}
                 className="w-full p-3 rounded-lg bg-[#232325] border border-[#ededed]/[0.1] text-sm font-mono text-[#ededed] placeholder-[#85858b]"
@@ -1167,24 +1510,36 @@ export default function DetectivePage() {
             </select>
           </div>
 
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 max-h-64 overflow-y-auto pr-1 text-xs">
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 max-h-80 overflow-y-auto pr-1 text-xs">
             {(arsenalData?.tools || []).map((tool) => (
-              <div key={tool.id} className="p-3 rounded-lg bg-[#141415] border border-[#ededed]/[0.08] space-y-1">
+              <div key={tool.id} className="p-3 rounded-lg bg-[#141415] border border-[#ededed]/[0.08] space-y-2">
                 <div className="flex items-center justify-between gap-2">
                   <span className="font-medium text-[#ededed] truncate">{tool.name}</span>
                   <span className="text-[10px] font-mono text-[#3b82f6] shrink-0">{tool.category}</span>
                 </div>
                 <p className="text-[11px] text-[#85858b] line-clamp-2">{tool.description}</p>
-                {tool.url && (
-                  <a
-                    href={tool.url}
-                    target="_blank"
-                    rel="noreferrer"
-                    className="text-[11px] font-mono text-[#a1a1a6] hover:text-[#3b82f6] truncate block"
+                <div className="flex items-center justify-between gap-2 pt-1">
+                  <button
+                    type="button"
+                    onClick={() => handleActivateArsenalTool(tool)}
+                    className="btn-secondary h-7 px-2.5 rounded text-[11px] font-medium inline-flex items-center gap-1.5"
                   >
-                    {tool.url}
-                  </a>
-                )}
+                    <Play className="h-3 w-3 text-[#4cc38a]" strokeWidth={1.5} />
+                    <span>Run in SPYDER ({tool.spyder_runner || 'pivot'})</span>
+                  </button>
+                  {tool.url && (
+                    <a
+                      href={tool.url}
+                      target="_blank"
+                      rel="noreferrer"
+                      title="Open upstream project"
+                      className="text-[11px] font-mono text-[#85858b] hover:text-[#3b82f6] inline-flex items-center gap-1"
+                    >
+                      <span>Source</span>
+                      <ExternalLink className="h-3 w-3" />
+                    </a>
+                  )}
+                </div>
               </div>
             ))}
           </div>

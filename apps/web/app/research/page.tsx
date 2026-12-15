@@ -127,7 +127,7 @@ export default function ResearchPage() {
               name="query"
               type="text"
               required
-              placeholder="CrawlMind hybrid RAG and SSRF protection"
+              placeholder="SPYDER hybrid RAG and SSRF protection"
               value={topic}
               onChange={(e) => setTopic(e.target.value)}
               className="w-full h-10 px-3.5 rounded-lg bg-[#232325] border border-[#ededed]/[0.1] text-sm text-[#ededed] placeholder-[#85858b]"
@@ -273,12 +273,12 @@ export default function ResearchPage() {
             </label>
             <input
               id="sched-url"
-              type="url"
+              type="text"
               required
               autoCorrect="off"
               autoCapitalize="none"
               spellCheck={false}
-              placeholder="https://example.com"
+              placeholder="example.com or https://example.com"
               value={schedUrl}
               onChange={(e) => setSchedUrl(e.target.value)}
               className="w-full h-9 px-3 rounded-lg bg-[#232325] border border-[#ededed]/[0.1] text-xs text-[#ededed] placeholder-[#85858b]"

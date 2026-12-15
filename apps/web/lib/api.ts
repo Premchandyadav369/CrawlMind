@@ -236,6 +236,100 @@ export interface ArsenalTool {
   url: string;
   method?: string;
   tags?: string[];
+  spyder_runner?: string;
+  spyder_runner_label?: string;
+  spyder_placeholder?: string;
+}
+
+export interface IpIntelResponse {
+  input: string;
+  resolved_from?: string | null;
+  ip: string;
+  reverse_ptr?: string | null;
+  shodan_internetdb: {
+    ip: string;
+    ports?: number[];
+    vulns?: string[];
+    cpes?: string[];
+    hostnames?: string[];
+    tags?: string[];
+  };
+  rdap?: {
+    handle?: string | null;
+    name?: string | null;
+    country?: string | null;
+    type?: string | null;
+    cidr?: string | null;
+  };
+  geo_asn?: {
+    country?: string;
+    regionName?: string;
+    city?: string;
+    isp?: string;
+    org?: string;
+    as?: string;
+    proxy?: boolean;
+    hosting?: boolean;
+  };
+  open_ports_count: number;
+  cve_count: number;
+  correlations?: CorrelationFinding[];
+}
+
+export interface PhoneInspectResponse {
+  input: string;
+  valid_length: boolean;
+  error?: string;
+  e164?: string;
+  digits_only?: string;
+  country_code?: string | null;
+  country_region?: string;
+  national_number?: string;
+  classification?: string;
+  search_formats?: string[];
+  messaging_pivots?: { platform: string; target: string }[];
+}
+
+export interface CryptoInspectResponse {
+  address: string;
+  chain: string;
+  valid_format: boolean;
+  telemetry: Record<string, unknown>;
+}
+
+export interface HashCveResponse {
+  indicator: string;
+  kind: string;
+  length?: number;
+  possible_algorithms?: string[];
+  details?: {
+    cvss?: number | string;
+    summary?: string;
+    published?: string;
+    cwe?: string;
+    references?: string[];
+  };
+  threat_intel?: {
+    source?: string;
+    query_status?: string;
+    hits?: Record<string, unknown>[];
+  };
+}
+
+export interface DorkSuiteResponse {
+  target: string;
+  domain: string;
+  dork_groups: {
+    category: string;
+    queries: string[];
+  }[];
+}
+
+export interface RunOsintToolResponse {
+  tool_name: string;
+  runner: string;
+  target: string;
+  result: Record<string, unknown>;
 }
 
 export interface UsernameScanResponse {
@@ -465,11 +559,23 @@ export interface DetectiveDossier {
   };
 }
 
-const API_KEY_STORAGE_KEY = 'crawlmind_api_key';
+const API_KEY_STORAGE_KEY = 'spyder_api_key';
+
+export function normalizeInputTarget(raw: string): string {
+  const cleaned = raw.trim();
+  if (!cleaned) return '';
+  if (/^[a-zA-Z][a-zA-Z0-9+.-]*:\/\//.test(cleaned)) return cleaned;
+  if (/^(javascript|data|file|vbscript|ftp):/i.test(cleaned)) return cleaned;
+  return `https://${cleaned.replace(/^\/+/, '')}`;
+}
 
 export function getStoredApiKey(): string {
   if (typeof window === 'undefined') return '';
-  return window.localStorage.getItem(API_KEY_STORAGE_KEY) || '';
+  return (
+    window.localStorage.getItem(API_KEY_STORAGE_KEY) ||
+    window.localStorage.getItem('crawlmind_api_key') ||
+    ''
+  );
 }
 
 export function setStoredApiKey(key: string): void {
@@ -531,7 +637,7 @@ export function getWebSocketUrl(channel = 'all'): string | null {
   const isHttps = window.location.protocol === 'https:';
   const protocol = isHttps ? 'wss:' : 'ws:';
   const host =
-    window.location.port === '3000'
+    window.location.port === '3000' || window.location.port === '3001'
       ? `${window.location.hostname}:8000`
       : window.location.host;
   return `${protocol}//${host}/ws/crawl/${channel}`;

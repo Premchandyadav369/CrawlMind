@@ -440,7 +440,7 @@ export default function GraphPage() {
                 id="ingest-text"
                 rows={3}
                 required
-                placeholder="CrawlMind integrates OpenTelemetry and leverages PostgreSQL."
+                placeholder="SPYDER integrates HydraDB and runs multi-source OSINT."
                 value={ingestText}
                 onChange={(e) => setIngestText(e.target.value)}
                 className="w-full p-3 rounded-lg bg-[#232325] border border-[#ededed]/[0.1] text-xs text-[#ededed] placeholder-[#85858b]"

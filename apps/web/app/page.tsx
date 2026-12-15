@@ -46,7 +46,7 @@ export default function DashboardPage() {
       setRecentJobs(jobsData.slice(0, 6));
       setLoadError(null);
     } catch (err) {
-      setLoadError(err instanceof Error ? err.message : 'Unable to reach CrawlMind API');
+      setLoadError(err instanceof Error ? err.message : 'Unable to reach SPYDER API');
     }
   }, []);
 
@@ -175,7 +175,7 @@ export default function DashboardPage() {
       </section>
 
       {/* Beginner-Friendly Quick Guide */}
-      <section aria-label="How CrawlMind works" className="grid grid-cols-1 md:grid-cols-3 gap-4 text-xs">
+      <section aria-label="How SPYDER works" className="grid grid-cols-1 md:grid-cols-3 gap-4 text-xs">
         <div className="p-4 rounded-xl bg-[#19191b] border border-[#ededed]/[0.08]">
           <div className="font-medium text-[#ededed]">1. Collect Pages (Compliant or Unrestricted)</div>
           <p className="text-[#85858b] mt-1 leading-relaxed">
@@ -183,9 +183,9 @@ export default function DashboardPage() {
           </p>
         </div>
         <div className="p-4 rounded-xl bg-[#19191b] border border-[#ededed]/[0.08]">
-          <div className="font-medium text-[#ededed]">2. Investigate &amp; Check Risks</div>
+          <div className="font-medium text-[#ededed]">2. Run All OSINT Tools In-App</div>
           <p className="text-[#85858b] mt-1 leading-relaxed">
-            Use Detective Mode to uncover subdomains, open ports, email/username footprints, and security alerts.
+            Use Detective Mode to run domain recon, IP/Shodan/RDAP, Holehe email, User-Scanner, phone, crypto, and CVE intel inside SPYDER.
           </p>
         </div>
         <div className="p-4 rounded-xl bg-[#19191b] border border-[#ededed]/[0.08]">
@@ -217,18 +217,18 @@ export default function DashboardPage() {
                 Target seed URL <span aria-hidden="true">*</span>
               </label>
               <span id="seed-url-hint" className="block text-xs text-[#85858b] mb-1.5">
-                Public HTTP or HTTPS URL. Private RFC 1918 and loopback addresses are blocked.
+                Domain or HTTP/HTTPS URL (e.g. docs.python.org or https://example.com). Private RFC 1918 and loopback targets are blocked.
               </span>
               <input
                 id="seed-url"
                 name="seed_url"
-                type="url"
+                type="text"
                 required
                 autoCorrect="off"
                 autoCapitalize="none"
                 spellCheck={false}
                 aria-describedby="seed-url-hint"
-                placeholder="https://example.com"
+                placeholder="example.com or https://example.com"
                 value={seedUrl}
                 onChange={(e) => setSeedUrl(e.target.value)}
                 className="w-full h-10 px-3.5 rounded-lg bg-[#232325] border border-[#ededed]/[0.1] text-sm text-[#ededed] placeholder-[#85858b]"
@@ -390,12 +390,12 @@ export default function DashboardPage() {
               <input
                 id="audit-url"
                 name="audit_url"
-                type="url"
+                type="text"
                 required
                 autoCorrect="off"
                 autoCapitalize="none"
                 spellCheck={false}
-                placeholder="https://docs.python.org/3/"
+                placeholder="docs.python.org/3/ or https://docs.python.org/3/"
                 value={auditUrl}
                 onChange={(e) => setAuditUrl(e.target.value)}
                 className="w-full h-10 px-3.5 rounded-lg bg-[#232325] border border-[#ededed]/[0.1] text-sm text-[#ededed] placeholder-[#85858b]"

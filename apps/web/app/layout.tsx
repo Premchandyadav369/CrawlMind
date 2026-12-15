@@ -16,9 +16,9 @@ const jetbrainsMono = JetBrains_Mono({
 });
 
 export const metadata: Metadata = {
-  title: 'CrawlMind | Web Intelligence & Legal Crawling Platform',
+  title: 'SPYDER | OSINT, Web Intelligence & AI Research Platform',
   description:
-    'Enterprise web crawler with SSRF boundaries, robots.txt compliance, hybrid BM25 + vector retrieval, and knowledge graph extraction.',
+    'SPYDER unified OSINT intelligence platform with SSRF boundaries, executable recon & identity scanners, hybrid BM25 + vector retrieval, and HydraDB graph analytics.',
 };
 
 export default function RootLayout({ children }: { children: React.ReactNode }) {

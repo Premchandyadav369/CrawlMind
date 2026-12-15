@@ -1,6 +1,6 @@
-# CrawlMind Enterprise
+# SPYDER Enterprise (formerly CrawlMind)
 
-### Web Intelligence, Dual-Mode Crawling, OSINT Investigation Studio, Hybrid RAG & HydraDB Knowledge Graph Platform
+### OSINT Execution Studio, Dual-Mode Crawling, HydraDB Knowledge Graph, Hybrid RAG & J.A.R.V.I.S. Intelligence Platform
 
 [![Python Version](https://img.shields.io/badge/python-3.11%2B-blue.svg)](https://www.python.org/)
 [![Next.js](https://img.shields.io/badge/next.js-14.2%2B-black.svg)](https://nextjs.org/)
@@ -9,7 +9,7 @@
 [![Vercel Ready](https://img.shields.io/badge/deploy-vercel-000000.svg)](https://vercel.com)
 [![License](https://img.shields.io/badge/license-MIT-green.svg)](LICENSE)
 
-**CrawlMind** is a full-stack web intelligence, **Detective OSINT Studio**, **HydraDB** Knowledge Graph, and **J.A.R.V.I.S.** autonomous AI investigator platform. It pairs a dual-mode asynchronous crawler (**Compliant Pilot Mode** & **Non-Compliance Demo Mode**) with zero-key passive infrastructure OSINT, cross-platform username/email footprinting, automated risk correlation, hybrid dense + BM25 search, and isolated per-case OpenCypher/GraphBLAS graphs stored in [HydraDB](https://github.com/hydra-db/hydradb).
+**SPYDER** (formerly CrawlMind) is a full-stack OSINT & web intelligence platform with an **In-App OSINT Execution Studio** (running Domain/CT/RDAP/DoH, IP/Shodan/ASN, User-Scanner, Holehe Email, Phone E.164, Crypto Wallet, Hash/CVE, and Dork modules natively inside the app), **Detective Mode**, **HydraDB** Knowledge Graph, and **J.A.R.V.I.S.** autonomous AI investigator. It pairs a dual-mode asynchronous crawler (**Compliant Pilot Mode** & **Non-Compliance Demo Mode**) with zero-key passive infrastructure OSINT, cross-platform identity footprinting, SpiderFoot-inspired risk correlation, hybrid dense + BM25 search, and isolated per-case OpenCypher/GraphBLAS graphs stored in [HydraDB](https://github.com/hydra-db/hydradb).
 
 ---
 

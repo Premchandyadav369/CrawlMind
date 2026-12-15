@@ -85,10 +85,10 @@ export function AppShell({ children }: { children: React.ReactNode }) {
             </div>
             <div>
               <Link href="/" className="font-medium text-base tracking-tight text-[#ededed] block leading-none">
-                CrawlMind
+                SPYDER
               </Link>
               <span className="text-xs font-mono text-[#85858b] mt-1 block">
-                {health ? `v${health.version}` : 'v1.1.0'}
+                {health ? `v${health.version}` : 'v2.0.0'}
               </span>
             </div>
           </div>
