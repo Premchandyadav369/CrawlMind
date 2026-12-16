@@ -20,7 +20,37 @@ export interface HealthResponse {
   ssrf_guard: boolean;
   ssl_verification: boolean;
   storage_backend: string;
+  capabilities?: {
+    require_api_key: boolean;
+    llm_mode: string;
+    hibp_configured: boolean;
+    intelx_configured: boolean;
+    redis_configured: boolean;
+    playwright_enabled: boolean;
+  };
   hydradb?: HydraDBStatusResponse;
+}
+
+export interface WatchlistAlert {
+  job_id: string;
+  name: string;
+  target: string;
+  timestamp: number;
+  summary: string;
+  has_changes: boolean;
+}
+
+export interface SweepRecord {
+  sweep_id: string;
+  created_at: number;
+  input: string;
+  detected_type: string;
+  normalized_target: string;
+  max_hops?: number;
+  hydradb_namespace: string;
+  graph_triples_synced: number;
+  correlations: CorrelationFinding[];
+  sections: Record<string, unknown>;
 }
 
 export interface MetricsResponse {

@@ -12,6 +12,14 @@ from crawlmind_api.crawler.multiformat import StructuredDataExtractor
 
 EMAIL_RE = re.compile(r"\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b")
 HANDLE_RE = re.compile(r"(?:^|\s)(@[A-Za-z0-9_]{3,30})\b")
+API_ENDPOINT_RE = re.compile(
+    r"(?:https?://[^\s\"'<>]+/(?:api|v[1-9]|graphql)[^\s\"'<>]*|/(?:api|graphql|v[1-9])/[A-Za-z0-9_./-]{2,80})",
+    re.IGNORECASE,
+)
+CLOUD_BUCKET_RE = re.compile(
+    r"\b(?:[A-Za-z0-9.-]+\.s3(?:[.-][a-z0-9-]+)?\.amazonaws\.com|s3://[A-Za-z0-9.-]+|storage\.googleapis\.com/[A-Za-z0-9._-]+|[A-Za-z0-9.-]+\.blob\.core\.windows\.net)\b",
+    re.IGNORECASE,
+)
 ASSET_EXTENSIONS = (".pdf", ".csv", ".json", ".xml", ".zip", ".tar.gz", ".xlsx", ".docx")
 SOCIAL_HOSTS = (
     "github.com",
@@ -120,6 +128,13 @@ class DocumentParser:
             if isinstance(href_val, str):
                 metadata["canonical_url"] = urljoin(url, href_val.strip())
 
+        for meta_key in ("author", "generator", "copyright"):
+            mtag = soup.find("meta", attrs={"name": re.compile(rf"^{meta_key}$", re.IGNORECASE)})
+            if isinstance(mtag, Tag):
+                mval = mtag.get("content")
+                if isinstance(mval, str) and mval.strip():
+                    metadata[meta_key] = mval.strip()
+
         headings = [
             h.get_text(" ", strip=True)
             for h in soup.find_all(["h1", "h2"])[:12]
@@ -208,6 +223,8 @@ class DocumentParser:
 
         text_emails = EMAIL_RE.findall(clean_text)
         handles = [h.strip() for h in HANDLE_RE.findall(clean_text)]
+        api_endpoints = API_ENDPOINT_RE.findall(html[:120_000])
+        cloud_buckets = CLOUD_BUCKET_RE.findall(html[:120_000])
 
         investigative_data = {
             "emails": list(dict.fromkeys([*mailto_emails, *text_emails]))[:30],
@@ -218,6 +235,8 @@ class DocumentParser:
             "feeds": list(dict.fromkeys(feeds))[:15],
             "script_hosts": list(dict.fromkeys(script_hosts))[:25],
             "external_domains": list(dict.fromkeys(external_domains))[:50],
+            "api_endpoints": list(dict.fromkeys(api_endpoints))[:25],
+            "cloud_buckets": list(dict.fromkeys(cloud_buckets))[:20],
         }
 
         return ParsedPage(

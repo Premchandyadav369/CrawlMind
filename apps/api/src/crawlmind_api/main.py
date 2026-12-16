@@ -8,6 +8,8 @@ from contextlib import asynccontextmanager
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
+from crawlmind_api.agent.detective import detective_engine
+from crawlmind_api.agent.scheduler import research_scheduler
 from crawlmind_api.core.config import settings
 from crawlmind_api.crawler.engine import crawl_engine
 from crawlmind_api.graph.extractor import EntityTriple
@@ -89,13 +91,17 @@ def _seed_demo_knowledge_if_empty() -> None:
 
 @asynccontextmanager
 async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
-    """Load persisted state from SQLite/HydraDB on startup and seed demo entries if empty."""
+    """Load persisted state from SQLite/HydraDB on startup and start monitor loop."""
     vector_store.load_from_storage()
     knowledge_graph_store.load_from_storage()
     knowledge_graph_store.load_from_hydradb()
     crawl_engine.load_from_storage()
+    detective_engine.load_from_storage()
+    research_scheduler.load_from_storage()
+    research_scheduler.start_monitor_loop()
     _seed_demo_knowledge_if_empty()
     yield
+    await research_scheduler.stop_monitor_loop()
 
 
 app = FastAPI(

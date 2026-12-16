@@ -1,7 +1,8 @@
 'use client';
 
+import Link from 'next/link';
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { AlertCircle, Database, Network, RefreshCw, Route } from 'lucide-react';
+import { AlertCircle, Database, Network, RefreshCw, Route, ZoomIn, ZoomOut } from 'lucide-react';
 import {
   apiFetch,
   type EntityNeighborsResponse,
@@ -20,6 +21,7 @@ export default function GraphPage() {
   const [hydraStatus, setHydraStatus] = useState<HydraDBStatusResponse | null>(null);
   const [syncMessage, setSyncMessage] = useState<string | null>(null);
   const [selectedNode, setSelectedNode] = useState<string | null>(null);
+  const [zoom, setZoom] = useState(1);
   const [error, setError] = useState<string | null>(null);
 
   // Path finder
@@ -224,8 +226,33 @@ export default function GraphPage() {
                 Entity relationship map
               </h2>
             </div>
-            <div className="text-xs font-mono text-[#85858b] tabular-nums">
-              {graph.summary.total_nodes} nodes · {graph.summary.total_edges} edges
+            <div className="flex items-center gap-2">
+              <span className="text-xs font-mono text-[#85858b] tabular-nums mr-2">
+                {graph.summary.total_nodes} nodes · {graph.summary.total_edges} edges
+              </span>
+              <button
+                type="button"
+                aria-label="Zoom out graph"
+                onClick={() => setZoom((z) => Math.max(0.6, Number((z - 0.15).toFixed(2))))}
+                className="btn-secondary h-7 w-7 rounded inline-flex items-center justify-center"
+              >
+                <ZoomOut className="h-3.5 w-3.5 text-[#a1a1a6]" />
+              </button>
+              <button
+                type="button"
+                aria-label="Zoom in graph"
+                onClick={() => setZoom((z) => Math.min(1.8, Number((z + 0.15).toFixed(2))))}
+                className="btn-secondary h-7 w-7 rounded inline-flex items-center justify-center"
+              >
+                <ZoomIn className="h-3.5 w-3.5 text-[#a1a1a6]" />
+              </button>
+              <button
+                type="button"
+                onClick={() => setZoom(1)}
+                className="btn-secondary h-7 px-2 rounded text-[11px] font-mono"
+              >
+                {Math.round(zoom * 100)}%
+              </button>
             </div>
           </div>
 
@@ -249,6 +276,7 @@ export default function GraphPage() {
                   <path d="M 0 1 L 10 5 L 0 9 z" fill="#52525b" />
                 </marker>
               </defs>
+              <g transform={`translate(${340 * (1 - zoom)}, ${220 * (1 - zoom)}) scale(${zoom})`}>
 
               {graph.links.map((edge, idx) => {
                 const p1 = positionedNodes.coords[edge.source];
@@ -318,18 +346,27 @@ export default function GraphPage() {
                   </g>
                 );
               })}
+              </g>
             </svg>
           </div>
 
           {selectedNode && (
             <div className="p-3.5 rounded-lg bg-[#232325] border border-[#ededed]/[0.08] flex flex-wrap items-center justify-between gap-3 text-xs">
-              <div>
-                <span className="text-[#85858b]">Selected entity: </span>
-                <span className="font-medium text-[#ededed]">{selectedNode}</span>
+              <div className="flex flex-wrap items-center gap-3">
+                <div>
+                  <span className="text-[#85858b]">Selected entity: </span>
+                  <span className="font-medium text-[#ededed]">{selectedNode}</span>
+                </div>
+                <span className="font-mono text-[#4cc38a] tabular-nums">
+                  PageRank: {pagerank[selectedNode] ?? '0.0000'}
+                </span>
               </div>
-              <div className="font-mono text-[#4cc38a] tabular-nums">
-                PageRank: {pagerank[selectedNode] ?? '0.0000'}
-              </div>
+              <Link
+                href={`/detective?target=${encodeURIComponent(selectedNode)}`}
+                className="btn-primary h-7 px-3 rounded text-[11px] font-medium inline-flex items-center"
+              >
+                Run OSINT Sweep on Node →
+              </Link>
             </div>
           )}
         </section>

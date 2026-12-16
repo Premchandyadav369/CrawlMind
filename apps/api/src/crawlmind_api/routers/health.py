@@ -26,6 +26,14 @@ async def health_check():
         "ssrf_guard": not settings.ALLOW_PRIVATE_IPS,
         "ssl_verification": settings.VERIFY_SSL,
         "storage_backend": storage.db_path,
+        "capabilities": {
+            "require_api_key": settings.REQUIRE_API_KEY,
+            "llm_mode": "gemini" if settings.GEMINI_API_KEY else ("openai" if settings.OPENAI_API_KEY else "deterministic"),
+            "hibp_configured": bool(settings.HIBP_API_KEY),
+            "intelx_configured": bool(settings.INTELX_API_KEY),
+            "redis_configured": bool(settings.REDIS_URL),
+            "playwright_enabled": settings.PLAYWRIGHT_ENABLED,
+        },
         "hydradb": hydradb_status,
     }
 

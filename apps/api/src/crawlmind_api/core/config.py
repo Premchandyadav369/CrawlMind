@@ -51,11 +51,15 @@ class Settings(BaseSettings):
     # Persistence
     STORAGE_DB_PATH: str = ""
     AUTO_SEED_DEMO: bool = False
+    REDIS_URL: str = ""
 
-    # API Keys & Auth
+    # API Keys & Auth & Optional Threat-Intel Feeds
     API_KEY: str = "cm_live_enterprise_secret_key_2026"
     OPENAI_API_KEY: str = ""
     GEMINI_API_KEY: str = ""
+    HIBP_API_KEY: str = ""
+    INTELX_API_KEY: str = ""
+    PLAYWRIGHT_ENABLED: bool = False
     RATE_LIMIT_PER_MINUTE: int = 120
 
     model_config = SettingsConfigDict(env_file=".env", env_file_encoding="utf-8", extra="ignore")

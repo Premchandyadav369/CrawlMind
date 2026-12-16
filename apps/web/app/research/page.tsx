@@ -12,7 +12,7 @@ import {
   Plus,
   Trash2,
 } from 'lucide-react';
-import { apiFetch, type ResearchReport, type ScheduledJob } from '../../lib/api';
+import { apiFetch, type ResearchReport, type ScheduledJob, type WatchlistAlert } from '../../lib/api';
 
 export default function ResearchPage() {
   const [topic, setTopic] = useState('');
@@ -21,8 +21,10 @@ export default function ResearchPage() {
   const [error, setError] = useState<string | null>(null);
   const [report, setReport] = useState<ResearchReport | null>(null);
 
-  // Scheduled crawl jobs
+  // Scheduled watchlist monitors & diff alerts
   const [schedules, setSchedules] = useState<ScheduledJob[]>([]);
+  const [alerts, setAlerts] = useState<WatchlistAlert[]>([]);
+  const [runningJobId, setRunningJobId] = useState<string | null>(null);
   const [schedName, setSchedName] = useState('');
   const [schedUrl, setSchedUrl] = useState('');
   const [schedInterval, setSchedInterval] = useState(24);
@@ -30,12 +32,32 @@ export default function ResearchPage() {
 
   const loadSchedules = useCallback(async () => {
     try {
-      const data = await apiFetch<ScheduledJob[]>('/api/v1/schedule/jobs');
+      const [data, alertRes] = await Promise.all([
+        apiFetch<ScheduledJob[]>('/api/v1/schedule/jobs'),
+        apiFetch<{ alerts: WatchlistAlert[] }>('/api/v1/schedule/alerts'),
+      ]);
       setSchedules(data);
+      setAlerts(alertRes.alerts || []);
     } catch {
       // handled silently on passive refresh
     }
   }, []);
+
+  const handleRunWatchlistNow = async (job: ScheduledJob) => {
+    setRunningJobId(job.job_id);
+    setSchedMessage(null);
+    try {
+      const res = await apiFetch<{ diff: { summary: string } }>(`/api/v1/schedule/run-now/${job.job_id}`, {
+        method: 'POST',
+      });
+      setSchedMessage(`Checked '${job.name}': ${res.diff?.summary || 'Snapshot updated.'}`);
+      await loadSchedules();
+    } catch (err) {
+      setSchedMessage(err instanceof Error ? err.message : 'Watchlist check failed');
+    } finally {
+      setRunningJobId(null);
+    }
+  };
 
   useEffect(() => {
     loadSchedules();
@@ -340,6 +362,14 @@ export default function ResearchPage() {
                     <div className="inline-flex items-center gap-2">
                       <button
                         type="button"
+                        disabled={runningJobId === job.job_id}
+                        onClick={() => handleRunWatchlistNow(job)}
+                        className="btn-primary h-7 px-2.5 rounded text-[11px] font-medium disabled:opacity-50"
+                      >
+                        {runningJobId === job.job_id ? 'Checking...' : 'Check now'}
+                      </button>
+                      <button
+                        type="button"
                         onClick={() => handleToggleSchedule(job)}
                         aria-label={job.status === 'ACTIVE' ? `Pause ${job.name}` : `Resume ${job.name}`}
                         className="btn-secondary h-7 px-2.5 rounded inline-flex items-center gap-1"
@@ -371,6 +401,35 @@ export default function ResearchPage() {
             </tbody>
           </table>
         </div>
+
+        {alerts.length > 0 && (
+          <div className="pt-4 border-t border-[#ededed]/[0.08] space-y-2">
+            <h3 className="text-xs font-medium text-[#ededed]">
+              Recent Exposure Diff Alerts ({alerts.length})
+            </h3>
+            <div className="space-y-2">
+              {alerts.slice(0, 8).map((a, idx) => (
+                <div
+                  key={`${a.job_id}-${idx}`}
+                  className={`p-3 rounded-lg border text-xs flex flex-wrap items-center justify-between gap-2 ${
+                    a.has_changes
+                      ? 'bg-[#e5a04d]/10 border-[#e5a04d]/35'
+                      : 'bg-[#141415] border-[#ededed]/[0.06]'
+                  }`}
+                >
+                  <div>
+                    <span className="font-medium text-[#ededed]">{a.name}</span>{' '}
+                    <span className="font-mono text-[#3b82f6]">({a.target})</span>
+                    <div className="text-[#a1a1a6] mt-0.5">{a.summary}</div>
+                  </div>
+                  <span className="text-[11px] font-mono text-[#85858b]">
+                    {a.has_changes ? 'DIFF ALERT' : 'BASELINE'}
+                  </span>
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
       </section>
     </div>
   );

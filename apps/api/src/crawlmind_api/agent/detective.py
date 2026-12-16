@@ -4,8 +4,12 @@ Isolates crawls by Investigation Case and separates all discovered intelligence 
 distinct domains, entities, contacts, document assets, security signals, and evidence logs.
 """
 
+import csv
+import html
+import io
 import time
 import uuid
+from datetime import UTC, datetime
 from typing import Any
 
 from crawlmind_api.agent.identity_osint import run_identity_pivot
@@ -13,6 +17,7 @@ from crawlmind_api.agent.osint_arsenal import recommend_tools_for_entity
 from crawlmind_api.agent.osint_correlator import correlate_osint_findings
 from crawlmind_api.agent.osint_tools import run_domain_recon
 from crawlmind_api.core.security import validate_url_safety
+from crawlmind_api.core.storage import storage
 from crawlmind_api.crawler.engine import crawl_engine
 from crawlmind_api.graph.extractor import EntityTriple, triplet_extractor
 from crawlmind_api.graph.hydradb import hydradb_client, sanitize_namespace
@@ -332,7 +337,47 @@ class DetectiveCase:
         for url in self.target_urls[:5]:
             reports.append(await run_domain_recon(url))
         self.recon_reports = reports
+        storage.save_case(self.case_id, self.to_persist_dict(), self.created_at)
         return reports
+
+    def to_persist_dict(self) -> dict[str, Any]:
+        return {
+            "case_id": self.case_id,
+            "title": self.title,
+            "target_urls": self.target_urls,
+            "notes": self.notes,
+            "follow_external_links": self.follow_external_links,
+            "ignore_robots": self.ignore_robots,
+            "skip_pii_redaction": self.skip_pii_redaction,
+            "max_depth": self.max_depth,
+            "max_pages": self.max_pages,
+            "max_domains": self.max_domains,
+            "hydradb_namespace": self.hydradb_namespace,
+            "recon_reports": self.recon_reports,
+            "identity_pivots": self.identity_pivots,
+            "job_id": self.job_id,
+            "created_at": self.created_at,
+        }
+
+    @classmethod
+    def from_persist_dict(cls, data: dict[str, Any]) -> "DetectiveCase":
+        case = cls(
+            case_id=str(data["case_id"]),
+            title=str(data.get("title", "Untitled Investigation")),
+            target_urls=[str(u) for u in (data.get("target_urls") or [])],
+            notes=str(data.get("notes", "")),
+            follow_external_links=bool(data.get("follow_external_links", True)),
+            ignore_robots=bool(data.get("ignore_robots", True)),
+            skip_pii_redaction=bool(data.get("skip_pii_redaction", False)),
+            max_depth=int(data.get("max_depth", 3)),
+            max_pages=int(data.get("max_pages", 30)),
+            max_domains=int(data.get("max_domains", 12)),
+        )
+        case.recon_reports = list(data.get("recon_reports") or [])
+        case.identity_pivots = list(data.get("identity_pivots") or [])
+        case.job_id = data.get("job_id")
+        case.created_at = float(data.get("created_at", time.time()))
+        return case
 
     async def run_case_identity_pivots(self, max_targets: int = 3) -> list[dict[str, Any]]:
         """Runs Holehe/User-Scanner identity pivots on emails/handles discovered in this case."""
@@ -361,6 +406,7 @@ class DetectiveCase:
             except ValueError:
                 continue
         self.identity_pivots = pivots
+        storage.save_case(self.case_id, self.to_persist_dict(), self.created_at)
         return pivots
 
     def export_markdown(self) -> str:
@@ -408,6 +454,103 @@ class DetectiveCase:
             lines.append("")
 
         return "\n".join(lines)
+
+    def export_stix_bundle(self) -> dict[str, Any]:
+        """Exports discovered domains, IPs, contacts, and CVEs as a STIX 2.1 Bundle."""
+        dossier = self.build_separated_dossier()
+        b = dossier["buckets"]
+        now_iso = datetime.now(UTC).isoformat().replace("+00:00", "Z")
+        objects: list[dict[str, Any]] = []
+        seen_ids: set[str] = set()
+
+        def _add(obj: dict[str, Any]) -> None:
+            if obj["id"] not in seen_ids:
+                seen_ids.add(obj["id"])
+                objects.append(obj)
+
+        for dom in b["domains"]["items"]:
+            dname = str(dom["domain"])
+            _add({
+                "type": "domain-name",
+                "spec_version": "2.1",
+                "id": f"domain-name--{uuid.uuid5(uuid.NAMESPACE_DNS, dname)}",
+                "value": dname,
+            })
+
+        for rep in (b.get("osint") or {}).get("recon_reports") or []:
+            for ip in (rep.get("dns_tls") or {}).get("ips") or []:
+                ip_str = str(ip)
+                sco_type = "ipv6-addr" if ":" in ip_str else "ipv4-addr"
+                _add({
+                    "type": sco_type,
+                    "spec_version": "2.1",
+                    "id": f"{sco_type}--{uuid.uuid5(uuid.NAMESPACE_DNS, ip_str)}",
+                    "value": ip_str,
+                })
+            for idb in rep.get("shodan_internetdb") or []:
+                for cve in idb.get("vulns") or []:
+                    _add({
+                        "type": "vulnerability",
+                        "spec_version": "2.1",
+                        "id": f"vulnerability--{uuid.uuid5(uuid.NAMESPACE_URL, str(cve))}",
+                        "name": str(cve),
+                        "created": now_iso,
+                        "modified": now_iso,
+                    })
+
+        for em in b["contacts"]["emails"]:
+            addr = str(em["value"])
+            _add({
+                "type": "email-addr",
+                "spec_version": "2.1",
+                "id": f"email-addr--{uuid.uuid5(uuid.NAMESPACE_URL, addr)}",
+                "value": addr,
+            })
+
+        return {
+            "type": "bundle",
+            "id": f"bundle--{uuid.uuid5(uuid.NAMESPACE_URL, self.case_id)}",
+            "objects": objects,
+        }
+
+    def export_csv(self) -> str:
+        """Exports separated entities & triples as flat CSV rows."""
+        dossier = self.build_separated_dossier()
+        b = dossier["buckets"]
+        buf = io.StringIO()
+        writer = csv.writer(buf)
+        writer.writerow(["category", "subject", "predicate_or_role", "value", "source_url"])
+        for dom in b["domains"]["items"]:
+            writer.writerow(["domain", dom["domain"], dom["role"], f"pages={dom['pages_crawled']}", ""])
+        for t in b["entities"]["triples"]:
+            writer.writerow(["triple", t["subject"], t["predicate"], t["object"], t.get("source_url", "")])
+        for em in b["contacts"]["emails"]:
+            writer.writerow(["email", em.get("domain", ""), "exposes_email", em["value"], em.get("source_url", "")])
+        return buf.getvalue()
+
+    def export_html_report(self) -> str:
+        """Generates a clean standalone HTML intelligence report for this case."""
+        dossier = self.build_separated_dossier()
+        case = dossier["case"]
+        b = dossier["buckets"]
+        rows = "".join(
+            f"<tr><td>{html.escape(str(t['subject']))}</td><td>{html.escape(str(t['predicate']))}</td><td>{html.escape(str(t['object']))}</td></tr>"
+            for t in b["entities"]["triples"][:60]
+        )
+        corrs = "".join(
+            f"<li><strong>[{html.escape(str(c['risk']))}]</strong> {html.escape(str(c['headline']))}: {html.escape(str(c['explanation']))}</li>"
+            for c in ((b.get("osint") or {}).get("correlations") or [])
+        )
+        return (
+            "<!doctype html><html><head><meta charset='utf-8'>"
+            f"<title>SPYDER Dossier — {html.escape(case['title'])}</title>"
+            "<style>body{font-family:system-ui,sans-serif;max-width:960px;margin:2rem auto;background:#0b0b0c;color:#ededed;padding:0 1rem}table{width:100%;border-collapse:collapse}td,th{border:1px solid #262629;padding:8px;text-align:left;font-size:13px}</style>"
+            f"</head><body><h1>SPYDER Dossier: {html.escape(case['title'])}</h1>"
+            f"<p>Case ID: <code>{html.escape(case['case_id'])}</code> · Pages: {case['pages_crawled']} · Domains: {len(b['domains']['items'])}</p>"
+            f"<h2>Correlated Findings</h2><ul>{corrs or '<li>No high/medium findings reported.</li>'}</ul>"
+            f"<h2>Extracted Intelligence Graph Triples</h2><table><thead><tr><th>Subject</th><th>Predicate</th><th>Object</th></tr></thead><tbody>{rows}</tbody></table>"
+            "</body></html>"
+        )
 
 
 def _dedupe_dicts(items: list[dict[str, str]], keys: tuple[str, ...]) -> list[dict[str, str]]:
@@ -474,7 +617,16 @@ class DetectiveEngine:
             case_id=case_id,
         )
         case.job_id = job_id
+        storage.save_case(case.case_id, case.to_persist_dict(), case.created_at)
         return case
+
+    def load_from_storage(self) -> int:
+        rows = storage.load_cases()
+        for row in rows:
+            cid = str(row.get("case_id", ""))
+            if cid and cid not in self.cases:
+                self.cases[cid] = DetectiveCase.from_persist_dict(row)
+        return len(rows)
 
     def list_cases(self) -> list[dict[str, Any]]:
         ordered = sorted(self.cases.values(), key=lambda c: c.created_at, reverse=True)
@@ -486,6 +638,7 @@ class DetectiveEngine:
     def delete_case(self, case_id: str) -> bool:
         if case_id in self.cases:
             del self.cases[case_id]
+            storage.delete_case(case_id)
             return True
         return False
 

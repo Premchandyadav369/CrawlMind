@@ -9,6 +9,8 @@ import asyncio
 import ipaddress
 import logging
 import re
+import time
+import uuid
 from typing import Any
 
 import httpx
@@ -31,6 +33,7 @@ from crawlmind_api.agent.osint_tools import (
 )
 from crawlmind_api.core.config import settings
 from crawlmind_api.core.security import SSRFValidationError, validate_url_safety
+from crawlmind_api.core.storage import storage
 from crawlmind_api.graph.extractor import EntityTriple
 from crawlmind_api.graph.hydradb import sanitize_namespace
 from crawlmind_api.graph.store import knowledge_graph_store
@@ -80,21 +83,38 @@ def classify_osint_target(raw: str) -> tuple[str, str]:
 
 
 async def _fetch_github_dossier(handle: str) -> dict[str, Any]:
-    """Queries public GitHub REST profile & top repositories with proper User-Agent."""
+    """Queries public GitHub profile, repos, orgs, and public push-event attributions."""
     headers = {"User-Agent": settings.DEFAULT_USER_AGENT, "Accept": "application/vnd.github+json"}
     try:
         async with httpx.AsyncClient(timeout=6.0, verify=settings.VERIFY_SSL) as client:
-            u_resp, r_resp = await asyncio.gather(
+            u_resp, r_resp, o_resp, e_resp = await asyncio.gather(
                 client.get(f"https://api.github.com/users/{handle}", headers=headers),
                 client.get(
                     f"https://api.github.com/users/{handle}/repos?sort=updated&per_page=10",
                     headers=headers,
                 ),
+                client.get(f"https://api.github.com/users/{handle}/orgs", headers=headers),
+                client.get(f"https://api.github.com/users/{handle}/events/public?per_page=15", headers=headers),
             )
         if u_resp.status_code != 200:
             return {"status_code": u_resp.status_code}
         user_data = u_resp.json() or {}
         repos_data = r_resp.json() if r_resp.status_code == 200 and isinstance(r_resp.json(), list) else []
+        orgs_data = o_resp.json() if o_resp.status_code == 200 and isinstance(o_resp.json(), list) else []
+        events_data = e_resp.json() if e_resp.status_code == 200 and isinstance(e_resp.json(), list) else []
+
+        commit_emails: list[str] = []
+        for ev in events_data:
+            if not isinstance(ev, dict) or ev.get("type") != "PushEvent":
+                continue
+            commits = ((ev.get("payload") or {}).get("commits") or [])
+            for c in commits:
+                if not isinstance(c, dict):
+                    continue
+                em = str((c.get("author") or {}).get("email") or "").strip().lower()
+                if em and "noreply" not in em and "@" in em and em not in commit_emails:
+                    commit_emails.append(em)
+
         return {
             "status_code": 200,
             "login": user_data.get("login"),
@@ -107,6 +127,8 @@ async def _fetch_github_dossier(handle: str) -> dict[str, Any]:
             "followers": user_data.get("followers"),
             "following": user_data.get("following"),
             "created_at": user_data.get("created_at"),
+            "orgs": [str(o.get("login")) for o in orgs_data[:8] if isinstance(o, dict) and o.get("login")],
+            "public_commit_emails": commit_emails[:6],
             "recent_repos": [
                 {
                     "name": r.get("name"),
@@ -130,9 +152,16 @@ async def run_auto_target_sweep(
     namespace: str | None = None,
     sync_to_graph: bool = True,
     include_hudson_rock: bool = False,
+    max_hops: int = 2,
+    pivot_budget: int = 6,
 ) -> dict[str, Any]:
-    """Executes an adaptive full-spectrum passive OSINT sweep for any target."""
+    """Executes an adaptive multi-hop passive OSINT sweep for any target and persists it."""
     cleaned = raw_target.strip()
+    sweep_id = f"sweep_{uuid.uuid4().hex[:8]}"
+    created_at = time.time()
+    bounded_hops = max(1, min(int(max_hops), 3))
+    bounded_budget = max(1, min(int(pivot_budget), 12))
+    pivots_executed: list[dict[str, str]] = []
     target_type, normalized = classify_osint_target(cleaned)
     ns = sanitize_namespace(namespace or f"sweep-{normalized}")
 
@@ -274,6 +303,49 @@ async def run_auto_target_sweep(
             triples.append(EntityTriple(str(ph.get("e164") or normalized), "registered_in_region", str(ph["country_region"]), 0.9))
         sections["recommended_arsenal"] = recommend_tools_for_entity("email", limit=6)
 
+    # Multi-hop recursive expansion across discovered pivots (Hop 2..max_hops)
+    if bounded_hops >= 2:
+        hop_pivots: list[dict[str, Any]] = []
+        visited: set[str] = {normalized.lower()}
+
+        # 1) Secondary subdomain + IP recon on primary domain sweeps
+        if target_type == "domain_url" and "domain_recon" in sections:
+            subs = (sections["domain_recon"].get("ct_subdomains") or [])[: min(3, bounded_budget)]
+            for sub in subs:
+                if len(pivots_executed) >= bounded_budget:
+                    break
+                sub_str = str(sub).lower()
+                if sub_str in visited or sub_str == str(sections["domain_recon"].get("domain", "")).lower():
+                    continue
+                visited.add(sub_str)
+                try:
+                    sub_ip = await run_ip_intel(sub_str)
+                    hop_pivots.append({"hop": 2, "kind": "subdomain_ip", "target": sub_str, "data": sub_ip})
+                    pivots_executed.append({"hop": "2", "kind": "subdomain_ip", "target": sub_str})
+                    triples.append(EntityTriple(sub_str, "resolves_to", sub_ip["ip"], 0.9))
+                except (SSRFValidationError, httpx.HTTPError, OSError, ValueError) as exc:
+                    logger.debug(f"Hop-2 subdomain IP pivot skipped for {sub_str}: {exc}")
+
+        # 2) Public GitHub commit-email attribution + org pivots
+        if target_type in ("github_profile", "username") and "github_dossier" in sections:
+            gd = sections["github_dossier"]
+            for org_name in (gd.get("orgs") or [])[:4]:
+                triples.append(EntityTriple(normalized, "member_of_org", str(org_name), 0.92))
+            for cem in (gd.get("public_commit_emails") or [])[: min(2, bounded_budget)]:
+                if len(pivots_executed) >= bounded_budget or cem in visited:
+                    continue
+                visited.add(cem)
+                try:
+                    em_res = await scan_email(cem, include_hudson_rock=include_hudson_rock)
+                    hop_pivots.append({"hop": 2, "kind": "commit_email", "target": cem, "data": em_res})
+                    pivots_executed.append({"hop": "2", "kind": "commit_email", "target": cem})
+                    triples.append(EntityTriple(normalized, "commits_with_email", cem, 0.94))
+                except ValueError:
+                    pass
+
+        if hop_pivots:
+            sections["multi_hop_pivots"] = hop_pivots
+
     correlations = correlate_osint_findings(
         recon_reports=recon_reports,
         identity_pivots=identity_pivots,
@@ -284,12 +356,18 @@ async def run_auto_target_sweep(
         knowledge_graph_store.add_triples(triples, persist=True, namespace=ns)
         synced_count = len(triples)
 
-    return {
+    payload = {
+        "sweep_id": sweep_id,
+        "created_at": created_at,
         "input": cleaned,
         "detected_type": target_type,
         "normalized_target": normalized,
+        "max_hops": bounded_hops,
+        "pivots_executed": pivots_executed,
         "hydradb_namespace": ns,
         "graph_triples_synced": synced_count,
         "correlations": correlations,
         "sections": sections,
     }
+    storage.save_sweep(payload)
+    return payload

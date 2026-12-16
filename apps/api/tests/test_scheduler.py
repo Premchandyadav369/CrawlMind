@@ -24,3 +24,30 @@ def test_extractive_summarizer():
     summary = ExtractiveSummarizer.summarize_text(text, max_sentences=2)
     assert len(summary) > 10
     assert "CrawlMind" in summary
+
+
+def test_watchlist_snapshot_diff_and_run_now():
+    from crawlmind_api.agent.scheduler import _compute_snapshot_diff
+
+    prev = {"subdomains": ["www.example.org"], "ports": [80, 443], "cves": [], "grade": "A"}
+    curr = {
+        "subdomains": ["www.example.org", "dev.example.org"],
+        "ports": [80, 443, 5432],
+        "cves": ["CVE-2024-3094"],
+        "grade": "B",
+    }
+    diff = _compute_snapshot_diff(prev, curr)
+    assert diff["has_changes"] is True
+    assert diff["new_subdomains"] == ["dev.example.org"]
+    assert diff["new_ports"] == [5432]
+    assert diff["new_cves"] == ["CVE-2024-3094"]
+    assert diff["grade_changed"] is True
+
+    job = research_scheduler.create_scheduled_job(
+        name="Example Watchlist",
+        target_url="+14155552671",
+        interval_hours=6.0,
+        mode="osint_monitor",
+    )
+    assert job.mode == "osint_monitor"
+    assert research_scheduler.delete_job(job.job_id) is True

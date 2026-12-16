@@ -3,7 +3,7 @@ Detective / Investigative Mode REST Endpoints.
 """
 
 from fastapi import APIRouter, Depends, HTTPException, Query
-from fastapi.responses import PlainTextResponse
+from fastapi.responses import HTMLResponse, PlainTextResponse
 from pydantic import BaseModel
 
 from crawlmind_api.agent.detective import detective_engine
@@ -25,6 +25,7 @@ from crawlmind_api.agent.osint_tools import (
     run_ip_intel,
 )
 from crawlmind_api.core.security import SSRFValidationError, verify_api_key
+from crawlmind_api.core.storage import storage
 from crawlmind_api.graph.hydradb import HydraDBError, hydradb_client
 
 router = APIRouter(prefix="/api/v1/detective", tags=["Detective & Investigative Mode"])
@@ -79,6 +80,8 @@ class RunArsenalToolRequest(BaseModel):
     namespace: str | None = None
     sync_to_graph: bool = True
     include_hudson_rock: bool = False
+    max_hops: int = 2
+    pivot_budget: int = 6
 
 
 @router.get("/cases")
@@ -123,13 +126,19 @@ async def get_case_dossier(case_id: str):
 @router.get("/cases/{case_id}/export")
 async def export_case_dossier(
     case_id: str,
-    format: str = Query(default="json", pattern="^(json|md)$"),
+    format: str = Query(default="json", pattern="^(json|md|stix|csv|html)$"),
 ):
     case = detective_engine.get_case(case_id)
     if not case:
         raise HTTPException(status_code=404, detail=f"Investigation case '{case_id}' not found.")
     if format == "md":
         return PlainTextResponse(content=case.export_markdown(), media_type="text/markdown")
+    if format == "csv":
+        return PlainTextResponse(content=case.export_csv(), media_type="text/csv")
+    if format == "html":
+        return HTMLResponse(content=case.export_html_report())
+    if format == "stix":
+        return case.export_stix_bundle()
     return case.build_separated_dossier()
 
 
@@ -230,11 +239,19 @@ class AutoSweepRequest(BaseModel):
     namespace: str | None = None
     sync_to_graph: bool = True
     include_hudson_rock: bool = False
+    max_hops: int = 2
+    pivot_budget: int = 6
+
+
+@router.get("/osint/sweeps")
+async def list_osint_sweeps(limit: int = Query(default=25, ge=1, le=100)):
+    """Returns persisted Auto-OSINT sweep dossiers ordered newest-first."""
+    return storage.load_sweeps(limit=limit)
 
 
 @router.post("/osint/auto-sweep")
 async def osint_auto_sweep(payload: AutoSweepRequest, api_key: str = Depends(verify_api_key)):
-    """Runs SPYDER's unified auto-detecting OSINT sweep pipeline and syncs entities to HydraDB."""
+    """Runs SPYDER's unified auto-detecting multi-hop OSINT sweep pipeline and syncs entities to HydraDB."""
     if not payload.target.strip():
         raise HTTPException(status_code=400, detail="Target input is required.")
     try:
@@ -243,6 +260,8 @@ async def osint_auto_sweep(payload: AutoSweepRequest, api_key: str = Depends(ver
             namespace=payload.namespace,
             sync_to_graph=payload.sync_to_graph,
             include_hudson_rock=payload.include_hudson_rock,
+            max_hops=payload.max_hops,
+            pivot_budget=payload.pivot_budget,
         )
     except SSRFValidationError as exc:
         raise HTTPException(status_code=400, detail=f"SSRF Guard blocked target: {exc!s}") from exc
@@ -266,6 +285,8 @@ async def osint_run_built_in_tool(
                 namespace=payload.namespace,
                 sync_to_graph=payload.sync_to_graph,
                 include_hudson_rock=payload.include_hudson_rock,
+                max_hops=payload.max_hops,
+                pivot_budget=payload.pivot_budget,
             )
         elif runner == "username":
             result = await scan_username(

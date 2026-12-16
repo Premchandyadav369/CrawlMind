@@ -85,6 +85,36 @@ class PersistentStorage:
                     )
                     """
                 )
+                conn.execute(
+                    """
+                    CREATE TABLE IF NOT EXISTS detective_cases (
+                        case_id TEXT PRIMARY KEY,
+                        payload_json TEXT NOT NULL,
+                        created_at REAL NOT NULL
+                    )
+                    """
+                )
+                conn.execute(
+                    """
+                    CREATE TABLE IF NOT EXISTS osint_sweeps (
+                        sweep_id TEXT PRIMARY KEY,
+                        target TEXT NOT NULL,
+                        detected_type TEXT NOT NULL,
+                        namespace TEXT NOT NULL,
+                        payload_json TEXT NOT NULL,
+                        created_at REAL NOT NULL
+                    )
+                    """
+                )
+                conn.execute(
+                    """
+                    CREATE TABLE IF NOT EXISTS scheduled_jobs (
+                        job_id TEXT PRIMARY KEY,
+                        payload_json TEXT NOT NULL,
+                        created_at REAL NOT NULL
+                    )
+                    """
+                )
                 conn.commit()
         except sqlite3.Error as exc:
             logger.warning(f"SQLite init degraded to ephemeral mode: {exc}")
@@ -196,15 +226,112 @@ class PersistentStorage:
             logger.debug(f"Failed to clear crawl jobs: {exc}")
 
     def purge_all(self) -> None:
-        """Removes all persisted chunks, triples, and crawl jobs cleanly."""
+        """Removes all persisted chunks, triples, crawl jobs, cases, sweeps, and schedules."""
         try:
             with self._connect() as conn:
                 conn.execute("DELETE FROM document_chunks")
                 conn.execute("DELETE FROM graph_triples")
                 conn.execute("DELETE FROM crawl_jobs")
+                conn.execute("DELETE FROM detective_cases")
+                conn.execute("DELETE FROM osint_sweeps")
+                conn.execute("DELETE FROM scheduled_jobs")
                 conn.commit()
         except sqlite3.Error as exc:
             logger.debug(f"Failed to purge database: {exc}")
+
+    def save_case(self, case_id: str, payload: dict[str, Any], created_at: float) -> None:
+        try:
+            with self._connect() as conn:
+                conn.execute(
+                    "INSERT OR REPLACE INTO detective_cases (case_id, payload_json, created_at) VALUES (?, ?, ?)",
+                    (case_id, json.dumps(payload), created_at),
+                )
+                conn.commit()
+        except sqlite3.Error as exc:
+            logger.debug(f"Failed to persist detective case: {exc}")
+
+    def load_cases(self) -> list[dict[str, Any]]:
+        try:
+            with self._connect() as conn:
+                rows = conn.execute(
+                    "SELECT payload_json FROM detective_cases ORDER BY created_at DESC LIMIT 100"
+                ).fetchall()
+                return [json.loads(r["payload_json"]) for r in rows]
+        except (sqlite3.Error, ValueError) as exc:
+            logger.debug(f"Failed to load detective cases: {exc}")
+            return []
+
+    def delete_case(self, case_id: str) -> None:
+        try:
+            with self._connect() as conn:
+                conn.execute("DELETE FROM detective_cases WHERE case_id = ?", (case_id,))
+                conn.commit()
+        except sqlite3.Error as exc:
+            logger.debug(f"Failed to delete detective case: {exc}")
+
+    def save_sweep(self, sweep: dict[str, Any]) -> None:
+        try:
+            with self._connect() as conn:
+                conn.execute(
+                    """
+                    INSERT OR REPLACE INTO osint_sweeps
+                    (sweep_id, target, detected_type, namespace, payload_json, created_at)
+                    VALUES (?, ?, ?, ?, ?, ?)
+                    """,
+                    (
+                        sweep["sweep_id"],
+                        sweep["input"],
+                        sweep["detected_type"],
+                        sweep["hydradb_namespace"],
+                        json.dumps(sweep),
+                        float(sweep.get("created_at", 0.0)),
+                    ),
+                )
+                conn.commit()
+        except (sqlite3.Error, KeyError) as exc:
+            logger.debug(f"Failed to persist OSINT sweep: {exc}")
+
+    def load_sweeps(self, limit: int = 40) -> list[dict[str, Any]]:
+        try:
+            with self._connect() as conn:
+                rows = conn.execute(
+                    "SELECT payload_json FROM osint_sweeps ORDER BY created_at DESC LIMIT ?",
+                    (limit,),
+                ).fetchall()
+                return [json.loads(r["payload_json"]) for r in rows]
+        except (sqlite3.Error, ValueError) as exc:
+            logger.debug(f"Failed to load OSINT sweeps: {exc}")
+            return []
+
+    def save_schedule(self, job_id: str, payload: dict[str, Any], created_at: float) -> None:
+        try:
+            with self._connect() as conn:
+                conn.execute(
+                    "INSERT OR REPLACE INTO scheduled_jobs (job_id, payload_json, created_at) VALUES (?, ?, ?)",
+                    (job_id, json.dumps(payload), created_at),
+                )
+                conn.commit()
+        except sqlite3.Error as exc:
+            logger.debug(f"Failed to persist schedule: {exc}")
+
+    def load_schedules(self) -> list[dict[str, Any]]:
+        try:
+            with self._connect() as conn:
+                rows = conn.execute(
+                    "SELECT payload_json FROM scheduled_jobs ORDER BY created_at DESC LIMIT 100"
+                ).fetchall()
+                return [json.loads(r["payload_json"]) for r in rows]
+        except (sqlite3.Error, ValueError) as exc:
+            logger.debug(f"Failed to load schedules: {exc}")
+            return []
+
+    def delete_schedule(self, job_id: str) -> None:
+        try:
+            with self._connect() as conn:
+                conn.execute("DELETE FROM scheduled_jobs WHERE job_id = ?", (job_id,))
+                conn.commit()
+        except sqlite3.Error as exc:
+            logger.debug(f"Failed to delete schedule: {exc}")
 
     def save_job(self, job_dict: dict[str, Any]) -> None:
         try:

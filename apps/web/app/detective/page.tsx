@@ -21,6 +21,7 @@ import {
   type IdentityPivotResponse,
   type OsintArsenalResponse,
   type RunOsintToolResponse,
+  type SweepRecord,
 } from '../../lib/api';
 
 type BucketTab = 'evidence' | 'domains' | 'entities' | 'contacts' | 'assets' | 'security' | 'osint';
@@ -130,6 +131,8 @@ export default function DetectivePage() {
   // Unified SPYDER OSINT Workbench + Arsenal Lab
   const [selectedRunner, setSelectedRunner] = useState<OsintRunnerKey>('sweep');
   const [workbenchTarget, setWorkbenchTarget] = useState('');
+  const [sweepHops, setSweepHops] = useState(2);
+  const [recentSweeps, setRecentSweeps] = useState<SweepRecord[]>([]);
   const [activeArsenalTool, setActiveArsenalTool] = useState<ArsenalTool | null>(null);
   const [runningWorkbench, setRunningWorkbench] = useState(false);
   const [workbenchError, setWorkbenchError] = useState<string | null>(null);
@@ -178,10 +181,27 @@ export default function DetectivePage() {
     }
   }, []);
 
+  const loadSweeps = useCallback(async () => {
+    try {
+      const list = await apiFetch<SweepRecord[]>('/api/v1/detective/osint/sweeps?limit=12');
+      setRecentSweeps(list);
+    } catch {
+      // silent
+    }
+  }, []);
+
   useEffect(() => {
     loadCases();
     loadArsenal();
-  }, [loadCases, loadArsenal]);
+    loadSweeps();
+    if (typeof window !== 'undefined') {
+      const qTarget = new URLSearchParams(window.location.search).get('target');
+      if (qTarget) {
+        setSelectedRunner('sweep');
+        setWorkbenchTarget(qTarget);
+      }
+    }
+  }, [loadCases, loadArsenal, loadSweeps]);
 
   useEffect(() => {
     if (!selectedCaseId) return;
@@ -313,9 +333,13 @@ export default function DetectivePage() {
           tool_name: toolName || '',
           sync_to_graph: true,
           include_hudson_rock: includeHudson,
+          max_hops: sweepHops,
         }),
       });
       setWorkbenchResult(res);
+      if (runnerKey === 'sweep') {
+        await loadSweeps();
+      }
     } catch (err) {
       setWorkbenchError(err instanceof Error ? err.message : 'OSINT module execution failed');
     } finally {
@@ -469,6 +493,18 @@ export default function DetectivePage() {
               onChange={(e) => setWorkbenchTarget(e.target.value)}
               className="flex-1 h-10 px-3.5 rounded-lg bg-[#232325] border border-[#ededed]/[0.1] text-sm font-mono text-[#ededed] placeholder-[#85858b]"
             />
+            {selectedRunner === 'sweep' && (
+              <select
+                aria-label="Multi-hop pivot depth"
+                value={sweepHops}
+                onChange={(e) => setSweepHops(Number(e.target.value))}
+                className="h-10 px-3 rounded-lg bg-[#232325] border border-[#ededed]/[0.1] text-xs font-mono text-[#ededed]"
+              >
+                <option value={1}>1 hop (Direct)</option>
+                <option value={2}>2 hops (Auto-Pivot)</option>
+                <option value={3}>3 hops (Deep Pivot)</option>
+              </select>
+            )}
             <button
               type="button"
               onClick={() => {
@@ -644,6 +680,33 @@ export default function DetectivePage() {
             <pre className="p-3 rounded-lg bg-[#0a0a0b] border border-[#ededed]/[0.06] text-[11px] font-mono text-[#a1a1a6] overflow-x-auto max-h-60">
               {JSON.stringify(workbenchResult.result, null, 2)}
             </pre>
+          </div>
+        )}
+
+        {recentSweeps.length > 0 && (
+          <div className="pt-2 border-t border-[#ededed]/[0.06] space-y-2">
+            <div className="text-[11px] font-mono text-[#85858b] uppercase">
+              Persisted Sweep Dossiers ({recentSweeps.length})
+            </div>
+            <div className="flex flex-wrap gap-2">
+              {recentSweeps.map((sw) => (
+                <button
+                  key={sw.sweep_id}
+                  type="button"
+                  onClick={() =>
+                    setWorkbenchResult({
+                      tool_name: 'Persisted SPYDER Sweep',
+                      runner: 'sweep',
+                      target: sw.input,
+                      result: sw as unknown as Record<string, unknown>,
+                    })
+                  }
+                  className="px-2.5 py-1 rounded bg-[#19191b] border border-[#ededed]/[0.08] text-xs font-mono text-[#a1a1a6] hover:text-[#ededed]"
+                >
+                  {sw.input} <span className="text-[#3b82f6]">[{sw.detected_type}]</span> +{sw.graph_triples_synced}
+                </button>
+              ))}
+            </div>
           </div>
         )}
       </section>
@@ -924,7 +987,34 @@ export default function DetectivePage() {
                 className="btn-secondary h-8 px-3 rounded-lg text-xs inline-flex items-center gap-1.5"
               >
                 <Download className="h-3.5 w-3.5 text-[#a1a1a6]" strokeWidth={1.5} aria-hidden="true" />
-                <span>JSON export</span>
+                <span>JSON</span>
+              </a>
+              <a
+                href={`/api/v1/detective/cases/${dossier.case.case_id}/export?format=stix`}
+                target="_blank"
+                rel="noreferrer"
+                className="btn-secondary h-8 px-3 rounded-lg text-xs inline-flex items-center gap-1.5"
+              >
+                <Download className="h-3.5 w-3.5 text-[#3b82f6]" strokeWidth={1.5} aria-hidden="true" />
+                <span>STIX 2.1</span>
+              </a>
+              <a
+                href={`/api/v1/detective/cases/${dossier.case.case_id}/export?format=csv`}
+                target="_blank"
+                rel="noreferrer"
+                className="btn-secondary h-8 px-3 rounded-lg text-xs inline-flex items-center gap-1.5"
+              >
+                <Download className="h-3.5 w-3.5 text-[#a1a1a6]" strokeWidth={1.5} aria-hidden="true" />
+                <span>CSV</span>
+              </a>
+              <a
+                href={`/api/v1/detective/cases/${dossier.case.case_id}/export?format=html`}
+                target="_blank"
+                rel="noreferrer"
+                className="btn-secondary h-8 px-3 rounded-lg text-xs inline-flex items-center gap-1.5"
+              >
+                <Download className="h-3.5 w-3.5 text-[#4cc38a]" strokeWidth={1.5} aria-hidden="true" />
+                <span>HTML Report</span>
               </a>
             </div>
           </div>

@@ -2,7 +2,11 @@
 Multi-Tenant Workspace REST Router.
 """
 
-from fastapi import APIRouter, Depends, HTTPException
+import csv
+import io
+
+from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi.responses import PlainTextResponse
 from pydantic import BaseModel
 
 from crawlmind_api.agent.detective import detective_engine
@@ -52,6 +56,33 @@ async def get_tenant_audit_log(tenant_id: str):
     if not tenant:
         raise HTTPException(status_code=404, detail=f"Tenant '{tenant_id}' not found.")
 
+    return {
+        "tenant_id": tenant.tenant_id,
+        "total_events": len(tenant.audit_log),
+        "audit_log": tenant.audit_log,
+    }
+
+
+@router.get("/audit-log/{tenant_id}/export")
+async def export_tenant_audit_log(
+    tenant_id: str,
+    format: str = Query(default="json", pattern="^(json|csv)$"),
+):
+    """Exports tenant audit events as JSON or CSV for security compliance reviews."""
+    tenant = workspace_manager.tenants.get(tenant_id)
+    if not tenant:
+        raise HTTPException(status_code=404, detail=f"Tenant '{tenant_id}' not found.")
+    if format == "csv":
+        buf = io.StringIO()
+        writer = csv.writer(buf)
+        writer.writerow(["timestamp", "event_type", "details"])
+        for ev in tenant.audit_log:
+            writer.writerow([
+                ev.get("timestamp", ""),
+                ev.get("event_type", ev.get("action", "")),
+                str(ev.get("details", "")),
+            ])
+        return PlainTextResponse(content=buf.getvalue(), media_type="text/csv")
     return {
         "tenant_id": tenant.tenant_id,
         "total_events": len(tenant.audit_log),

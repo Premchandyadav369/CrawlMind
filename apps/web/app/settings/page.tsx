@@ -208,6 +208,20 @@ export default function SettingsPage() {
                 {health?.hydradb ? health.hydradb.backend : '—'}
               </dd>
             </div>
+            <div className="flex items-center justify-between py-2 border-b border-[#ededed]/[0.06]">
+              <dt className="text-[#a1a1a6]">J.A.R.V.I.S. tool-calling engine</dt>
+              <dd className="font-mono text-[#4cc38a]">
+                {health?.capabilities?.llm_mode || 'deterministic'}
+              </dd>
+            </div>
+            <div className="flex items-center justify-between py-2 border-b border-[#ededed]/[0.06]">
+              <dt className="text-[#a1a1a6]">Optional intel / scaling connectors</dt>
+              <dd className="font-mono text-[#a1a1a6] text-[11px]">
+                HIBP={health?.capabilities?.hibp_configured ? 'On' : 'Off'} · Redis=
+                {health?.capabilities?.redis_configured ? 'On' : 'Off'} · Playwright=
+                {health?.capabilities?.playwright_enabled ? 'On' : 'Off'}
+              </dd>
+            </div>
             <div className="flex items-center justify-between py-2">
               <dt className="text-[#a1a1a6]">Persistence backend</dt>
               <dd className="font-mono text-[#ededed] truncate max-w-[220px]">
@@ -321,7 +335,17 @@ export default function SettingsPage() {
                   <td className="py-3 pr-4 text-[#ededed]">{t.name}</td>
                   <td className="py-3 pr-4 font-mono text-[#3b82f6]">{t.tier}</td>
                   <td className="py-3 pr-4 text-right font-mono tabular-nums">{t.api_keys_count}</td>
-                  <td className="py-3 text-right font-mono tabular-nums">{t.audit_events_count}</td>
+                  <td className="py-3 text-right font-mono tabular-nums">
+                    <span>{t.audit_events_count}</span>{' '}
+                    <a
+                      href={`/api/v1/workspace/audit-log/${t.tenant_id}/export?format=csv`}
+                      target="_blank"
+                      rel="noreferrer"
+                      className="text-[11px] text-[#3b82f6] hover:underline ml-2"
+                    >
+                      CSV
+                    </a>
+                  </td>
                 </tr>
               ))}
             </tbody>

@@ -555,11 +555,37 @@ async def run_ip_intel(target_ip_or_host: str) -> dict[str, Any]:
             pass
         return {}
 
-    ptr, internetdb, rdap_ip, geo = await asyncio.gather(
+    async def _fetch_bgp_asn() -> dict[str, Any]:
+        """Queries RIPEstat prefix-overview with BGPView fallback for BGP ASN/prefix metadata."""
+        try:
+            async with httpx.AsyncClient(timeout=4.5, verify=settings.VERIFY_SSL) as client:
+                r = await client.get(
+                    f"https://stat.data.ripe.net/data/prefix-overview/data.json?resource={ip_str}",
+                    headers={"User-Agent": settings.DEFAULT_USER_AGENT},
+                )
+            if r.status_code == 200 and isinstance(r.json(), dict):
+                data = (r.json().get("data") or {})
+                asns = data.get("asns") or []
+                return {
+                    "source": "RIPEstat",
+                    "resource": data.get("resource"),
+                    "announced": data.get("announced"),
+                    "asns": [
+                        {"asn": a.get("asn"), "holder": a.get("holder")}
+                        for a in asns[:5]
+                        if isinstance(a, dict)
+                    ],
+                }
+        except (httpx.HTTPError, ValueError):
+            pass
+        return {}
+
+    ptr, internetdb, rdap_ip, geo, bgp = await asyncio.gather(
         asyncio.to_thread(_reverse_ptr),
         fetch_shodan_internetdb(ip_str),
         fetch_rdap_ip(ip_str),
         _fetch_geo(),
+        _fetch_bgp_asn(),
     )
     return {
         "input": target_ip_or_host.strip(),
@@ -569,6 +595,7 @@ async def run_ip_intel(target_ip_or_host: str) -> dict[str, Any]:
         "shodan_internetdb": internetdb,
         "rdap": rdap_ip,
         "geo_asn": geo,
+        "bgp_asn": bgp,
         "open_ports_count": len(internetdb.get("ports") or []),
         "cve_count": len(internetdb.get("vulns") or []),
     }

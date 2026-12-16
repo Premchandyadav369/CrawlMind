@@ -450,3 +450,15 @@ def test_auto_sweep_classification_and_workspace_purge():
         assert m["graph_node_count"] == 0
         assert m["graph_edge_count"] == 0
         assert m["total_jobs"] == 0
+
+        # Create a phone sweep after purge and confirm sweeps listing & multi-format case export
+        sw2 = client.post(
+            "/api/v1/detective/osint/auto-sweep",
+            json={"target": "+442079460958", "max_hops": 2, "sync_to_graph": True},
+        )
+        assert sw2.status_code == 200
+        assert sw2.json()["sweep_id"].startswith("sweep_")
+
+        sweeps_list = client.get("/api/v1/detective/osint/sweeps")
+        assert sweeps_list.status_code == 200
+        assert any(s["sweep_id"] == sw2.json()["sweep_id"] for s in sweeps_list.json())

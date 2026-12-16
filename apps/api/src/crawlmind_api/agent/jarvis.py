@@ -4,6 +4,7 @@ Plans and executes multi-step OSINT & web intelligence workflows (SSRF audit, co
 crawling, IP/Domain/Email/Username/Crypto/Phone/CVE OSINT, HydraDB graph analytics, and synthesis).
 """
 
+import json
 import logging
 import re
 import time
@@ -224,6 +225,198 @@ class JarvisOrchestrator:
 
         return None
 
+    @staticmethod
+    def _tool_declarations() -> list[dict[str, Any]]:
+        return [
+            {
+                "name": "spyder_auto_sweep",
+                "description": "Run unified multi-hop passive OSINT sweep across GitHub, domains, IPs, emails, phones, CVEs, or wallets and sync to HydraDB.",
+                "parameters": {
+                    "type": "object",
+                    "properties": {
+                        "target": {"type": "string", "description": "Domain, URL, IP, email, @username, phone, wallet, or CVE"},
+                        "max_hops": {"type": "integer", "description": "Pivot hops 1-3"},
+                    },
+                    "required": ["target"],
+                },
+            },
+            {
+                "name": "ip_intel",
+                "description": "Inspect public IP or host for BGP/ASN, RDAP CIDR, Geo, PTR, Shodan InternetDB ports and CVEs.",
+                "parameters": {
+                    "type": "object",
+                    "properties": {"target": {"type": "string"}},
+                    "required": ["target"],
+                },
+            },
+            {
+                "name": "scan_username",
+                "description": "Check username footprint across 16 developer, package & social platforms.",
+                "parameters": {
+                    "type": "object",
+                    "properties": {"username": {"type": "string"}},
+                    "required": ["username"],
+                },
+            },
+            {
+                "name": "scan_email",
+                "description": "Check Holehe-style public registrations, PGP, Gravatar, and MX/SPF for an email.",
+                "parameters": {
+                    "type": "object",
+                    "properties": {"email": {"type": "string"}},
+                    "required": ["email"],
+                },
+            },
+            {
+                "name": "analyze_hash_cve",
+                "description": "Analyze CVE severity or MalwareBazaar threat intelligence for a file hash.",
+                "parameters": {
+                    "type": "object",
+                    "properties": {"indicator": {"type": "string"}},
+                    "required": ["indicator"],
+                },
+            },
+            {
+                "name": "graph_neighbors",
+                "description": "Inspect 1-hop neighbors of an entity in Knowledge Graph / HydraDB.",
+                "parameters": {
+                    "type": "object",
+                    "properties": {"entity": {"type": "string"}},
+                    "required": ["entity"],
+                },
+            },
+            {
+                "name": "list_watchlists",
+                "description": "Return active OSINT watchlist targets and recent exposure diff alerts.",
+                "parameters": {"type": "object", "properties": {}},
+            },
+        ]
+
+    async def _execute_jarvis_tool(self, name: str, args: dict[str, Any]) -> dict[str, Any]:
+        if name == "spyder_auto_sweep":
+            return await run_auto_target_sweep(
+                str(args.get("target", "")),
+                max_hops=int(args.get("max_hops", 2)),
+                sync_to_graph=True,
+            )
+        if name == "ip_intel":
+            return await run_ip_intel(str(args.get("target", "")))
+        if name == "scan_username":
+            return await scan_username(str(args.get("username", "")))
+        if name == "scan_email":
+            return await scan_email(str(args.get("email", "")))
+        if name == "analyze_hash_cve":
+            return await analyze_hash_or_cve(str(args.get("indicator", "")))
+        if name == "graph_neighbors":
+            return graph_analytics_engine.get_entity_neighbors(str(args.get("entity", "")), limit=10)
+        if name == "list_watchlists":
+            return {
+                "jobs": [j.to_dict() for j in research_scheduler.jobs.values()],
+                "alerts": research_scheduler.list_alerts(limit=10),
+            }
+        return {"error": f"Unknown tool '{name}'"}
+
+    async def _run_llm_function_calling(
+        self, prompt: str, trace: list[JarvisExecutionStep], actions_taken: list[str]
+    ) -> str | None:
+        """Runs native OpenAI/Gemini tool-calling loop when API keys are configured."""
+        system_prompt = (
+            "You are J.A.R.V.I.S., the autonomous OSINT & graph investigator inside SPYDER. "
+            "Use the provided tools to investigate indicators passively and answer strictly from observed results."
+        )
+        decls = self._tool_declarations()
+
+        if settings.OPENAI_API_KEY:
+            try:
+                tools = [{"type": "function", "function": d} for d in decls]
+                messages: list[dict[str, Any]] = [
+                    {"role": "system", "content": system_prompt},
+                    {"role": "user", "content": prompt},
+                ]
+                async with httpx.AsyncClient(timeout=15.0) as client:
+                    for _ in range(4):
+                        r = await client.post(
+                            "https://api.openai.com/v1/chat/completions",
+                            headers={"Authorization": f"Bearer {settings.OPENAI_API_KEY}"},
+                            json={"model": "gpt-4o-mini", "messages": messages, "tools": tools, "temperature": 0.1},
+                        )
+                        if r.status_code != 200:
+                            break
+                        msg = ((r.json().get("choices") or [{}])[0]).get("message") or {}
+                        tool_calls = msg.get("tool_calls") or []
+                        if not tool_calls:
+                            content = msg.get("content")
+                            return str(content).strip() if content else None
+                        messages.append(msg)
+                        for tc in tool_calls:
+                            fn = (tc.get("function") or {}).get("name", "")
+                            raw_args = (tc.get("function") or {}).get("arguments") or "{}"
+                            parsed_args = json.loads(raw_args) if isinstance(raw_args, str) else {}
+                            t0 = time.perf_counter()
+                            try:
+                                out = await self._execute_jarvis_tool(fn, parsed_args)
+                                st = "COMPLETED"
+                            except (SSRFValidationError, ValueError, httpx.HTTPError, OSError) as exc:
+                                out = {"error": str(exc)}
+                                st = "ERROR"
+                            trace.append(
+                                JarvisExecutionStep(len(trace) + 1, f"llm_tool:{fn}", st, (time.perf_counter() - t0) * 1000, json.dumps(parsed_args))
+                            )
+                            actions_taken.append(f"Executed {fn}")
+                            messages.append(
+                                {"role": "tool", "tool_call_id": tc.get("id", ""), "content": json.dumps(out)[:6000]}
+                            )
+            except (httpx.HTTPError, ValueError, KeyError) as exc:
+                logger.debug(f"OpenAI function-calling fallback: {exc}")
+
+        if settings.GEMINI_API_KEY:
+            try:
+                endpoint = (
+                    "https://generativelanguage.googleapis.com/v1beta/models/"
+                    f"gemini-2.0-flash:generateContent?key={settings.GEMINI_API_KEY}"
+                )
+                contents: list[dict[str, Any]] = [
+                    {"role": "user", "parts": [{"text": f"{system_prompt}\n\nRequest: {prompt}"}]}
+                ]
+                async with httpx.AsyncClient(timeout=15.0) as client:
+                    for _ in range(4):
+                        r = await client.post(
+                            endpoint,
+                            json={"contents": contents, "tools": [{"functionDeclarations": decls}]},
+                        )
+                        if r.status_code != 200:
+                            break
+                        cand = (r.json().get("candidates") or [{}])[0]
+                        parts = (cand.get("content") or {}).get("parts") or []
+                        fn_calls = [p["functionCall"] for p in parts if isinstance(p, dict) and "functionCall" in p]
+                        if not fn_calls:
+                            texts = [str(p["text"]) for p in parts if isinstance(p, dict) and "text" in p]
+                            return "\n".join(texts).strip() if texts else None
+                        contents.append({"role": "model", "parts": parts})
+                        resp_parts: list[dict[str, Any]] = []
+                        for fc in fn_calls:
+                            fn = str(fc.get("name", ""))
+                            parsed_args = dict(fc.get("args") or {})
+                            t0 = time.perf_counter()
+                            try:
+                                out = await self._execute_jarvis_tool(fn, parsed_args)
+                                st = "COMPLETED"
+                            except (SSRFValidationError, ValueError, httpx.HTTPError, OSError) as exc:
+                                out = {"error": str(exc)}
+                                st = "ERROR"
+                            trace.append(
+                                JarvisExecutionStep(len(trace) + 1, f"llm_tool:{fn}", st, (time.perf_counter() - t0) * 1000, json.dumps(parsed_args))
+                            )
+                            actions_taken.append(f"Executed {fn}")
+                            resp_parts.append(
+                                {"functionResponse": {"name": fn, "response": {"result": out}}}
+                            )
+                        contents.append({"role": "user", "parts": resp_parts})
+            except (httpx.HTTPError, ValueError, KeyError) as exc:
+                logger.debug(f"Gemini function-calling fallback: {exc}")
+
+        return None
+
     async def process_command(
         self, command: str, session_id: str | None = None, execute_actions: bool = True
     ) -> dict[str, Any]:
@@ -234,6 +427,19 @@ class JarvisOrchestrator:
         citations: list[dict[str, Any]] = []
         context_lines: list[str] = []
         actions_taken: list[str] = []
+
+        if execute_actions and (settings.OPENAI_API_KEY or settings.GEMINI_API_KEY) and not lower.startswith(("cypher:", "gql:")):
+            fc_reply = await self._run_llm_function_calling(cleaned, trace, actions_taken)
+            if fc_reply:
+                session["history"].append({"command": cleaned, "reply": fc_reply})
+                return {
+                    "session_id": sid,
+                    "intent": "LLM_AUTONOMOUS_AGENT",
+                    "reply": fc_reply,
+                    "trace": [s.to_dict() for s in trace],
+                    "citations": citations,
+                    "actions_taken": actions_taken,
+                }
 
         # Extract URL(s) or bare domains or inherit from session context for follow-ups
         found_urls = URL_PATTERN.findall(cleaned)

@@ -3,6 +3,7 @@ Async HTTP Fetcher with SSRF-safe redirect resolution, TLS verification, and siz
 """
 
 import asyncio
+import importlib.util
 import logging
 from urllib.parse import urljoin
 
@@ -56,11 +57,44 @@ class AsyncHTTPFetcher:
         self.max_retries = max_retries
         self.max_redirects = max_redirects
 
-    async def fetch(self, url: str) -> FetchResult:
+    async def _try_playwright_render(self, safe_url: str) -> FetchResult | None:
+        """Optionally renders JavaScript-heavy SPA pages when Playwright is installed and enabled."""
+        if not importlib.util.find_spec("playwright"):
+            return None
+        try:
+            from playwright.async_api import async_playwright  # type: ignore[import-not-found]
+
+            async with async_playwright() as p:
+                browser = await p.chromium.launch(headless=True)
+                try:
+                    page = await browser.new_page(user_agent=settings.DEFAULT_USER_AGENT)
+                    resp = await page.goto(safe_url, wait_until="networkidle", timeout=int(self.timeout_seconds * 1000))
+                    content = await page.content()
+                    status = resp.status if resp else 200
+                    return FetchResult(
+                        url=page.url,
+                        status_code=status,
+                        content_type="text/html; charset=utf-8",
+                        html=content[: settings.MAX_RESPONSE_BYTES],
+                        headers=dict(resp.headers) if resp else {},
+                    )
+                finally:
+                    await browser.close()
+        except (OSError, RuntimeError, ValueError, TimeoutError) as exc:
+            logger.debug(f"Playwright SPA render fallback to httpx: {exc}")
+            return None
+
+    async def fetch(self, url: str, render_js: bool | None = None) -> FetchResult:
         try:
             current_url = validate_url_safety(url)
         except SSRFValidationError as e:
             return FetchResult(url=url, status_code=403, error=f"SSRF Block: {e!s}")
+
+        use_js = settings.PLAYWRIGHT_ENABLED if render_js is None else render_js
+        if use_js:
+            pw_res = await self._try_playwright_render(current_url)
+            if pw_res is not None:
+                return pw_res
 
         headers = {
             "User-Agent": settings.DEFAULT_USER_AGENT,

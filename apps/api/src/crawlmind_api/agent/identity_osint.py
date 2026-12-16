@@ -622,6 +622,28 @@ async def scan_email(
         except httpx.HTTPError as exc:
             checks.append({"service": "Keybase", "exists": False, "error": str(exc), "source": "builtin-public-api"})
 
+        # 5. Optional HIBP v3 breach check when user configures HIBP_API_KEY
+        if settings.HIBP_API_KEY:
+            try:
+                hb = await client.get(
+                    f"https://haveibeenpwned.com/api/v3/breachedaccount/{clean_email}?truncateResponse=true",
+                    headers={"hibp-api-key": settings.HIBP_API_KEY, "user-agent": settings.DEFAULT_USER_AGENT},
+                )
+                if hb.status_code == 200 and isinstance(hb.json(), list):
+                    breaches = [b.get("Name") for b in hb.json() if isinstance(b, dict)][:15]
+                    checks.append(
+                        {
+                            "service": "HaveIBeenPwned",
+                            "exists": len(breaches) > 0,
+                            "source": "hibp-v3-api",
+                            "extra": {"breaches": breaches},
+                        }
+                    )
+                elif hb.status_code == 404:
+                    checks.append({"service": "HaveIBeenPwned", "exists": False, "source": "hibp-v3-api"})
+            except (httpx.HTTPError, ValueError):
+                pass
+
     holehe_hits = await _run_optional_holehe_plugin(clean_email) if use_external_plugins else []
     for hit in holehe_hits:
         checks.append(
