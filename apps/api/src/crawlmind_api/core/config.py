@@ -50,6 +50,7 @@ class Settings(BaseSettings):
 
     # Persistence
     STORAGE_DB_PATH: str = ""
+    AUTO_SEED_DEMO: bool = False
 
     # API Keys & Auth
     API_KEY: str = "cm_live_enterprise_secret_key_2026"

@@ -12,11 +12,11 @@ interface ChatMessage {
 }
 
 const QUICK_PROMPTS = [
-  'Run OSINT recon on github.com',
+  'Sweep github.com and build target graph',
   'Scan username torvalds',
   'Check IP 1.1.1.1 with Shodan & RDAP',
   'Inspect CVE-2024-3094 vulnerability intel',
-  'Find neighbors of SPYDER and check HydraDB',
+  'Check system status and HydraDB telemetry',
 ];
 
 export default function JarvisPage() {

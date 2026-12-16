@@ -124,20 +124,29 @@ export default function DashboardPage() {
       <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4 border-b border-[#ededed]/[0.08] pb-6">
         <div>
           <h1 className="text-2xl font-medium tracking-tight text-[#ededed]">
-            Operations overview
+            SPYDER OSINT &amp; Operations Center
           </h1>
           <p className="text-sm text-[#a1a1a6] mt-1">
-            Enter any public website below to collect pages, search content with AI, or map connections in HydraDB
+            Launch passive OSINT target sweeps, acquire web intelligence, search indexed artifacts, or map relationships in HydraDB
           </p>
         </div>
-        <button
-          type="button"
-          onClick={loadDashboardData}
-          className="btn-secondary inline-flex items-center gap-2 h-9 px-3.5 rounded-lg text-xs font-medium self-start sm:self-auto"
-        >
-          <RefreshCw className="h-3.5 w-3.5 text-[#a1a1a6]" strokeWidth={1.5} aria-hidden="true" />
-          <span>Refresh metrics</span>
-        </button>
+        <div className="flex flex-wrap items-center gap-2 self-start sm:self-auto">
+          <Link
+            href="/detective"
+            className="btn-primary inline-flex items-center gap-2 h-9 px-3.5 rounded-lg text-xs font-medium"
+          >
+            <span>Open OSINT Studio</span>
+            <ArrowRight className="h-3.5 w-3.5" strokeWidth={1.5} aria-hidden="true" />
+          </Link>
+          <button
+            type="button"
+            onClick={loadDashboardData}
+            className="btn-secondary inline-flex items-center gap-2 h-9 px-3.5 rounded-lg text-xs font-medium"
+          >
+            <RefreshCw className="h-3.5 w-3.5 text-[#a1a1a6]" strokeWidth={1.5} aria-hidden="true" />
+            <span>Refresh metrics</span>
+          </button>
+        </div>
       </div>
 
       {loadError && (

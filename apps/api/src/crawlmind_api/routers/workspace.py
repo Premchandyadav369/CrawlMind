@@ -2,10 +2,19 @@
 Multi-Tenant Workspace REST Router.
 """
 
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel
 
+from crawlmind_api.agent.detective import detective_engine
+from crawlmind_api.agent.jarvis import jarvis_orchestrator
+from crawlmind_api.agent.scheduler import research_scheduler
+from crawlmind_api.core.security import verify_api_key
+from crawlmind_api.core.storage import storage
+from crawlmind_api.core.telemetry import telemetry_bus
 from crawlmind_api.core.workspace import WorkspaceTier, workspace_manager
+from crawlmind_api.crawler.engine import crawl_engine
+from crawlmind_api.graph.store import knowledge_graph_store
+from crawlmind_api.rag.vector_store import vector_store
 
 router = APIRouter(prefix="/api/v1/workspace", tags=["Multi-Tenant Workspaces"])
 
@@ -47,4 +56,33 @@ async def get_tenant_audit_log(tenant_id: str):
         "tenant_id": tenant.tenant_id,
         "total_events": len(tenant.audit_log),
         "audit_log": tenant.audit_log,
+    }
+
+
+def _execute_full_purge() -> dict[str, int]:
+    removed = {
+        "chunks_removed": vector_store.count,
+        "graph_nodes_removed": knowledge_graph_store.graph.number_of_nodes(),
+        "crawl_jobs_removed": crawl_engine.clear_all(persist=True),
+        "detective_cases_removed": len(detective_engine.cases),
+        "scheduled_jobs_removed": len(research_scheduler.jobs),
+    }
+    vector_store.clear(persist=True)
+    knowledge_graph_store.clear(persist=True)
+    detective_engine.cases.clear()
+    research_scheduler.jobs.clear()
+    telemetry_bus.recent_events.clear()
+    jarvis_orchestrator.sessions.clear()
+    storage.purge_all()
+    return removed
+
+
+@router.post("/purge")
+@router.delete("/purge")
+async def purge_all_data(api_key: str = Depends(verify_api_key)):
+    """Clears all persisted chunks, graph entities, crawl jobs, detective cases, and telemetry."""
+    removed = _execute_full_purge()
+    return {
+        "message": "All SPYDER intelligence stores purged cleanly.",
+        "removed": removed,
     }

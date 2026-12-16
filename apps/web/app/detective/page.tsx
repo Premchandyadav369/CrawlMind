@@ -24,7 +24,7 @@ import {
 } from '../../lib/api';
 
 type BucketTab = 'evidence' | 'domains' | 'entities' | 'contacts' | 'assets' | 'security' | 'osint';
-type OsintRunnerKey = 'domain' | 'username' | 'email' | 'ip' | 'phone' | 'crypto' | 'hash' | 'dork' | 'pivot';
+type OsintRunnerKey = 'sweep' | 'domain' | 'username' | 'email' | 'ip' | 'phone' | 'crypto' | 'hash' | 'dork' | 'pivot';
 
 const OSINT_RUNNERS: {
   key: OsintRunnerKey;
@@ -33,6 +33,13 @@ const OSINT_RUNNERS: {
   example: string;
   description: string;
 }[] = [
+  {
+    key: 'sweep',
+    label: 'Full Target Sweep',
+    placeholder: 'Any domain, IP, email, @username, GitHub URL, CVE, phone, or wallet',
+    example: 'github.com',
+    description: 'Auto-classifies your target and runs multi-source passive OSINT + risk correlations + HydraDB graph sync in one sweep',
+  },
   {
     key: 'domain',
     label: 'Domain & Subdomains',
@@ -121,7 +128,7 @@ export default function DetectivePage() {
   const [caseFeedback, setCaseFeedback] = useState<string | null>(null);
 
   // Unified SPYDER OSINT Workbench + Arsenal Lab
-  const [selectedRunner, setSelectedRunner] = useState<OsintRunnerKey>('domain');
+  const [selectedRunner, setSelectedRunner] = useState<OsintRunnerKey>('sweep');
   const [workbenchTarget, setWorkbenchTarget] = useState('');
   const [activeArsenalTool, setActiveArsenalTool] = useState<ArsenalTool | null>(null);
   const [runningWorkbench, setRunningWorkbench] = useState(false);
@@ -502,6 +509,46 @@ export default function DetectivePage() {
                 runner: {workbenchResult.runner}
               </span>
             </div>
+
+            {workbenchResult.runner === 'sweep' && (
+              <div className="space-y-2.5">
+                <div className="flex flex-wrap gap-3 font-mono text-[#a1a1a6]">
+                  <span>
+                    Detected Type:{' '}
+                    <strong className="text-[#ededed] uppercase">
+                      {String(workbenchResult.result.detected_type ?? 'unknown')}
+                    </strong>
+                  </span>
+                  <span>
+                    Graph Triples Synced:{' '}
+                    <strong className="text-[#4cc38a]">
+                      +{String(workbenchResult.result.graph_triples_synced ?? 0)}
+                    </strong>
+                  </span>
+                  <span>
+                    HydraDB Scope:{' '}
+                    <strong className="text-[#3b82f6]">
+                      {String(workbenchResult.result.hydradb_namespace ?? 'default')}
+                    </strong>
+                  </span>
+                </div>
+                {Boolean((workbenchResult.result.sections as Record<string, unknown> | undefined)?.github_dossier) && (
+                  <div className="p-3 rounded-lg bg-[#0f0f10] border border-[#ededed]/[0.06] space-y-1 font-mono text-[#a1a1a6]">
+                    {(() => {
+                      const gd = (workbenchResult.result.sections as Record<string, Record<string, unknown>>).github_dossier;
+                      return (
+                        <>
+                          <div className="text-[#ededed]">
+                            GitHub: {String(gd.name ?? gd.login)} · Repos: {String(gd.public_repos ?? 0)} · Followers: {String(gd.followers ?? 0)}
+                          </div>
+                          {gd.blog ? <div className="text-[#3b82f6]">Website Pivot: {String(gd.blog)}</div> : null}
+                        </>
+                      );
+                    })()}
+                  </div>
+                )}
+              </div>
+            )}
 
             {workbenchResult.runner === 'domain' && (
               <div className="space-y-2">

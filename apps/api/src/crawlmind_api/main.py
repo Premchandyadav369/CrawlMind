@@ -29,7 +29,9 @@ from crawlmind_api.routers import (
 
 
 def _seed_demo_knowledge_if_empty() -> None:
-    """Seed baseline SPYDER demonstration entries when stores are empty."""
+    """Seed baseline demonstration entries only when AUTO_SEED_DEMO is enabled."""
+    if not settings.AUTO_SEED_DEMO:
+        return
     if knowledge_graph_store.graph.number_of_nodes() == 0:
         demo_triples = [
             EntityTriple("SPYDER", "uses", "FastAPI"),

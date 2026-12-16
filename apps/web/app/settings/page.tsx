@@ -1,7 +1,7 @@
 'use client';
 
 import { useCallback, useEffect, useState } from 'react';
-import { AlertCircle, Building2, CheckCircle2, Eye, EyeOff, Key, Plus, Save, ShieldCheck } from 'lucide-react';
+import { AlertCircle, Building2, CheckCircle2, Eye, EyeOff, Key, Plus, Save, ShieldCheck, Trash2 } from 'lucide-react';
 import {
   apiFetch,
   getStoredApiKey,
@@ -25,6 +25,27 @@ export default function SettingsPage() {
   const [tenantName, setTenantName] = useState('');
   const [tenantTier, setTenantTier] = useState('PRO');
   const [provisionedKey, setProvisionedKey] = useState<string | null>(null);
+  const [purging, setPurging] = useState(false);
+  const [purgeMsg, setPurgeMsg] = useState<string | null>(null);
+
+  const handlePurgeAllData = async () => {
+    setPurging(true);
+    setPurgeMsg(null);
+    setError(null);
+    try {
+      const res = await apiFetch<{ message: string; removed: Record<string, number> }>('/api/v1/workspace/purge', {
+        method: 'POST',
+      });
+      setPurgeMsg(
+        `${res.message} Removed ${res.removed.chunks_removed ?? 0} chunks, ${res.removed.graph_nodes_removed ?? 0} graph nodes, ${res.removed.crawl_jobs_removed ?? 0} jobs, ${res.removed.detective_cases_removed ?? 0} cases.`
+      );
+      await loadSettingsState();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to purge intelligence stores');
+    } finally {
+      setPurging(false);
+    }
+  };
 
   const loadSettingsState = useCallback(async () => {
     try {
@@ -196,6 +217,35 @@ export default function SettingsPage() {
           </dl>
         </section>
       </div>
+
+      {/* Clean Slate Data Purge */}
+      <section className="surface-card rounded-xl p-6 space-y-4 border border-[#e5484d]/25" aria-labelledby="purge-heading">
+        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#ededed]/[0.08] pb-3">
+          <div className="flex items-center gap-2">
+            <Trash2 className="h-4 w-4 text-[#e5484d]" strokeWidth={1.5} aria-hidden="true" />
+            <h2 id="purge-heading" className="text-base font-medium text-[#ededed]">
+              Clean slate &amp; intelligence purge
+            </h2>
+          </div>
+          <button
+            type="button"
+            disabled={purging}
+            onClick={handlePurgeAllData}
+            className="h-9 px-4 rounded-lg bg-[#e5484d]/15 border border-[#e5484d]/40 text-xs font-medium text-[#e5484d] hover:bg-[#e5484d]/25 disabled:opacity-50"
+          >
+            {purging ? 'Purging all stores...' : 'Purge All Data'}
+          </button>
+        </div>
+        <p className="text-xs text-[#85858b]">
+          Permanently wipes all indexed chunks, graph entities/triples, crawl jobs, detective dossiers, schedules, and session caches so SPYDER starts with zero residual data.
+        </p>
+        {purgeMsg && (
+          <p role="status" className="text-xs text-[#4cc38a] flex items-center gap-1.5">
+            <CheckCircle2 className="h-3.5 w-3.5 shrink-0" strokeWidth={1.5} aria-hidden="true" />
+            <span>{purgeMsg}</span>
+          </p>
+        )}
+      </section>
 
       {/* Multi-Tenant Workspaces */}
       <section className="surface-card rounded-xl p-6 space-y-5" aria-labelledby="workspaces-heading">

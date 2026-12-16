@@ -15,6 +15,7 @@ from crawlmind_api.agent.identity_osint import (
 )
 from crawlmind_api.agent.osint_arsenal import search_arsenal
 from crawlmind_api.agent.osint_correlator import correlate_osint_findings
+from crawlmind_api.agent.osint_sweep import run_auto_target_sweep
 from crawlmind_api.agent.osint_tools import (
     analyze_hash_or_cve,
     build_osint_dork_suite,
@@ -224,6 +225,31 @@ async def osint_dork_builder(payload: IndicatorRequest, api_key: str = Depends(v
     return build_osint_dork_suite(payload.target)
 
 
+class AutoSweepRequest(BaseModel):
+    target: str
+    namespace: str | None = None
+    sync_to_graph: bool = True
+    include_hudson_rock: bool = False
+
+
+@router.post("/osint/auto-sweep")
+async def osint_auto_sweep(payload: AutoSweepRequest, api_key: str = Depends(verify_api_key)):
+    """Runs SPYDER's unified auto-detecting OSINT sweep pipeline and syncs entities to HydraDB."""
+    if not payload.target.strip():
+        raise HTTPException(status_code=400, detail="Target input is required.")
+    try:
+        return await run_auto_target_sweep(
+            payload.target,
+            namespace=payload.namespace,
+            sync_to_graph=payload.sync_to_graph,
+            include_hudson_rock=payload.include_hudson_rock,
+        )
+    except SSRFValidationError as exc:
+        raise HTTPException(status_code=400, detail=f"SSRF Guard blocked target: {exc!s}") from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
 @router.post("/osint/run-tool")
 async def osint_run_built_in_tool(
     payload: RunArsenalToolRequest, api_key: str = Depends(verify_api_key)
@@ -234,7 +260,14 @@ async def osint_run_built_in_tool(
     if not target:
         raise HTTPException(status_code=400, detail="Target input is required.")
     try:
-        if runner == "username":
+        if runner == "sweep":
+            result = await run_auto_target_sweep(
+                target,
+                namespace=payload.namespace,
+                sync_to_graph=payload.sync_to_graph,
+                include_hudson_rock=payload.include_hudson_rock,
+            )
+        elif runner == "username":
             result = await scan_username(
                 target.lstrip("@"), include_hudson_rock=payload.include_hudson_rock
             )

@@ -470,5 +470,19 @@ class CrawlEngine:
     def get_job(self, job_id: str) -> CrawlJob | None:
         return self.jobs.get(job_id)
 
+    def clear_all(self, persist: bool = True) -> int:
+        cleared = len(self.jobs)
+        for task in list(self._tasks.values()):
+            if not task.done():
+                task.cancel()
+        self._tasks.clear()
+        self.jobs.clear()
+        metrics.crawled_urls_total = 0
+        metrics.extracted_documents_total = 0
+        metrics.active_jobs_count = 0
+        if persist:
+            storage.clear_jobs()
+        return cleared
+
 
 crawl_engine = CrawlEngine()

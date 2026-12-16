@@ -418,3 +418,35 @@ def test_builtin_spyder_osint_runners_and_arsenal_mapping():
         ip_ssrf = client.post("/api/v1/detective/osint/ip", json={"target": "127.0.0.1"})
         assert ip_ssrf.status_code == 400
         assert "SSRF" in ip_ssrf.json()["detail"]
+
+
+def test_auto_sweep_classification_and_workspace_purge():
+    from crawlmind_api.agent.osint_sweep import classify_osint_target
+
+    assert classify_osint_target("https://github.com/Premchandyadav369") == (
+        "github_profile",
+        "Premchandyadav369",
+    )
+    assert classify_osint_target("8.8.8.8") == ("ip", "8.8.8.8")
+    assert classify_osint_target("alice@example.org") == ("email", "alice@example.org")
+    assert classify_osint_target("CVE-2024-3094") == ("cve_or_hash", "CVE-2024-3094")
+    assert classify_osint_target("0xd8dA6BF26964aF9D7eEd9e03E53415D37aA96045")[0] == "crypto"
+
+    with TestClient(app) as client:
+        sw = client.post(
+            "/api/v1/detective/osint/auto-sweep",
+            json={"target": "+14155552671", "sync_to_graph": True},
+        )
+        assert sw.status_code == 200
+        assert sw.json()["detected_type"] == "phone"
+        assert sw.json()["graph_triples_synced"] >= 1
+
+        purge = client.post("/api/v1/workspace/purge")
+        assert purge.status_code == 200
+        metrics_resp = client.get("/metrics")
+        assert metrics_resp.status_code == 200
+        m = metrics_resp.json()
+        assert m["vector_store_count"] == 0
+        assert m["graph_node_count"] == 0
+        assert m["graph_edge_count"] == 0
+        assert m["total_jobs"] == 0

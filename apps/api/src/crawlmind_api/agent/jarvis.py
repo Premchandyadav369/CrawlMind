@@ -21,6 +21,7 @@ from crawlmind_api.agent.identity_osint import (
 )
 from crawlmind_api.agent.osint_arsenal import search_arsenal
 from crawlmind_api.agent.osint_correlator import correlate_osint_findings
+from crawlmind_api.agent.osint_sweep import GITHUB_URL_RE, run_auto_target_sweep
 from crawlmind_api.agent.osint_tools import (
     analyze_hash_or_cve,
     build_osint_dork_suite,
@@ -262,6 +263,19 @@ class JarvisOrchestrator:
         target_phone = phone_match.group(1).strip() if phone_match else None
 
         wants_cypher = bool(cypher_match)
+        github_url_match = None
+        for u in found_urls:
+            ghm = GITHUB_URL_RE.match(u)
+            if ghm:
+                github_url_match = u
+                break
+        wants_sweep = bool(
+            github_url_match
+            or (
+                any(k in lower for k in ("sweep", "full osint", "profile", "target check", "check about"))
+                and (found_urls or target_email or target_handle or target_ip or target_hash_or_cve)
+            )
+        )
         wants_arsenal = any(k in lower for k in ("arsenal", "osint tool", "osint catalog", "recommend tool"))
         wants_ip_scan = bool(target_ip and any(k in lower for k in ("ip", "recon", "scan", "check", "ports", "shodan", "rdap", "inspect", "asn")))
         wants_hash_cve = bool(target_hash_or_cve)
@@ -331,6 +345,47 @@ class JarvisOrchestrator:
         wants_status = any(
             k in lower for k in ("status", "brief", "health", "metrics", "telemetry", "cluster")
         )
+
+        # Step A0: Unified Auto-OSINT Target Sweep (handles GitHub profiles, full URLs, handles, IPs)
+        if wants_sweep and execute_actions:
+            sweep_target = github_url_match or target_email or target_handle or target_ip or target_hash_or_cve or target_url or ""
+            if sweep_target:
+                t0 = time.perf_counter()
+                try:
+                    sw = await run_auto_target_sweep(sweep_target, sync_to_graph=True)
+                    secs = sw.get("sections") or {}
+                    summary_bits = [f"Auto-OSINT Sweep [{sw['detected_type']}] on '{sw['normalized_target']}'"]
+                    if secs.get("github_dossier"):
+                        gd = secs["github_dossier"]
+                        summary_bits.append(
+                            f"GitHub={gd.get('name') or gd.get('login')} ({gd.get('public_repos')} repos, {gd.get('followers')} followers, site={gd.get('blog') or 'none'})"
+                        )
+                    if secs.get("username_scan"):
+                        us = secs["username_scan"]
+                        summary_bits.append(
+                            f"Profiles={[p['site'] for p in (us.get('found_profiles') or [])]}"
+                        )
+                    if secs.get("linked_domain_recon") or secs.get("domain_recon"):
+                        dr = secs.get("linked_domain_recon") or secs.get("domain_recon") or {}
+                        summary_bits.append(
+                            f"Domain={dr.get('domain')} Grade={(dr.get('security_posture') or {}).get('grade')} Subdomains={len(dr.get('ct_subdomains') or [])}"
+                        )
+                    summary_bits.append(f"Graph synced={sw.get('graph_triples_synced', 0)} triples -> {sw.get('hydradb_namespace')}")
+                    detail = " | ".join(summary_bits)
+                    trace.append(
+                        JarvisExecutionStep(
+                            len(trace) + 1, "spyder_auto_sweep", "COMPLETED", (time.perf_counter() - t0) * 1000, detail
+                        )
+                    )
+                    context_lines.append(detail)
+                    actions_taken.append(f"Executed full OSINT sweep on {sw['normalized_target']}")
+                except SSRFValidationError as exc:
+                    trace.append(
+                        JarvisExecutionStep(
+                            len(trace) + 1, "spyder_auto_sweep", "BLOCKED", (time.perf_counter() - t0) * 1000, str(exc)
+                        )
+                    )
+                    context_lines.append(f"SSRF Guard blocked target: {exc!s}")
 
         # Step A: SSRF & Compliance Pre-Flight when URL-centric action is requested
         if (wants_crawl or wants_audit or wants_recon or wants_detective) and target_url:
@@ -940,6 +995,7 @@ class JarvisOrchestrator:
                 and not wants_crawl
                 and not wants_detective
                 and not wants_recon
+                and not wants_sweep
                 and not wants_identity_pivot
                 and not wants_email_scan
                 and not wants_username_scan
@@ -990,7 +1046,9 @@ class JarvisOrchestrator:
         return {
             "session_id": sid,
             "intent": (
-                "IDENTITY_PIVOT"
+                "OSINT_AUTO_SWEEP"
+                if wants_sweep
+                else "IDENTITY_PIVOT"
                 if wants_identity_pivot
                 else "EMAIL_OSINT"
                 if wants_email_scan

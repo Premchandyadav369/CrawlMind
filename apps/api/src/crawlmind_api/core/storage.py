@@ -187,6 +187,25 @@ class PersistentStorage:
         except sqlite3.Error as exc:
             logger.debug(f"Failed to clear triples: {exc}")
 
+    def clear_jobs(self) -> None:
+        try:
+            with self._connect() as conn:
+                conn.execute("DELETE FROM crawl_jobs")
+                conn.commit()
+        except sqlite3.Error as exc:
+            logger.debug(f"Failed to clear crawl jobs: {exc}")
+
+    def purge_all(self) -> None:
+        """Removes all persisted chunks, triples, and crawl jobs cleanly."""
+        try:
+            with self._connect() as conn:
+                conn.execute("DELETE FROM document_chunks")
+                conn.execute("DELETE FROM graph_triples")
+                conn.execute("DELETE FROM crawl_jobs")
+                conn.commit()
+        except sqlite3.Error as exc:
+            logger.debug(f"Failed to purge database: {exc}")
+
     def save_job(self, job_dict: dict[str, Any]) -> None:
         try:
             with self._connect() as conn:
