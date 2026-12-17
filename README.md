@@ -9,56 +9,70 @@
 [![Vercel Ready](https://img.shields.io/badge/deploy-vercel-000000.svg)](https://vercel.com)
 [![License](https://img.shields.io/badge/license-MIT-green.svg)](LICENSE)
 
-**SPYDER** is a unified **OSINT & Web Intelligence Platform** built for analysts, security researchers, and investigators. From a single clean web console (or J.A.R.V.I.S. natural-language prompt), SPYDER lets you **find phone numbers, emails, usernames, leaked endpoints, domains, IPs, CVEs, and blockchain wallets**, run **all 753 Awesome OSINT Arsenal modules directly inside the app**, and **connect people, accounts, organizations, and infrastructure together through Knowledge Graphs** backed by [HydraDB](https://github.com/hydra-db/hydradb) (`OpenCypher` + `GraphBLAS`).
+**SPYDER** is a unified **OSINT, Reconnaissance & Web Intelligence Platform**. From one browser console or plain-English J.A.R.V.I.S. command, SPYDER lets investigators **harvest phone numbers, emails, usernames, developer footprints, hidden web endpoints, domains, IPs, CVEs, and blockchain wallets**, run **all 753 Awesome OSINT Arsenal modules directly inside the app**, and **connect people, organizations, contacts, and infrastructure together through Knowledge Graphs** backed by [HydraDB](https://github.com/hydra-db/hydradb) (`OpenCypher` + `GraphBLAS`).
 
 ---
 
 ## Table of Contents
 
 1. [What SPYDER Can Do End-to-End](#what-spyder-can-do-end-to-end)
-2. [How People, Numbers, Emails & Infrastructure Connect in the Graph](#how-people-numbers-emails--infrastructure-connect-in-the-graph)
-3. [System Architecture Flow Diagram](#system-architecture-flow-diagram)
-4. [Auto-OSINT Multi-Hop Target Sweep Flow](#auto-osint-multi-hop-target-sweep-flow)
-5. [How We Integrated HydraDB](#how-we-integrated-hydradb)
-6. [J.A.R.V.I.S. AI Investigator Flow](#jarvis-ai-investigator-flow)
-7. [Crawl Modes, Legal Controls & Clean Slate](#crawl-modes-legal-controls--clean-slate)
-8. [Web Platform Pages](#web-platform-pages)
-9. [Repository Structure](#repository-structure)
-10. [Local Development, Docker & Vercel Deployment](#local-development-docker--vercel-deployment)
-11. [Complete REST & WebSocket API Reference](#complete-rest--websocket-api-reference)
-12. [License](#license)
+2. [Real-World SPYDER Investigation Playbooks](#real-world-spyder-investigation-playbooks)
+3. [How People, Numbers, Emails & Infrastructure Connect in the Graph](#how-people-numbers-emails--infrastructure-connect-in-the-graph)
+4. [System Architecture Flow Diagram](#system-architecture-flow-diagram)
+5. [Auto-OSINT Multi-Hop Target Sweep Flow](#auto-osint-multi-hop-target-sweep-flow)
+6. [How We Integrated HydraDB](#how-we-integrated-hydradb)
+7. [J.A.R.V.I.S. AI Investigator Flow](#jarvis-ai-investigator-flow)
+8. [Crawl Modes, Legal Controls & Clean Slate](#crawl-modes-legal-controls--clean-slate)
+9. [Web Platform Pages](#web-platform-pages)
+10. [Repository Structure](#repository-structure)
+11. [Local Development, Docker & Vercel Deployment](#local-development-docker--vercel-deployment)
+12. [Complete REST & WebSocket API Reference](#complete-rest--websocket-api-reference)
+13. [License](#license)
 
 ---
 
 ## What SPYDER Can Do End-to-End
 
-### 1. Discover Phone Numbers, Emails, Usernames & People
-- **Automated Page Contact Harvesting (`DocumentParser` + `Detective Mode`)**: Crawls target websites across internal and external domains to automatically extract **`mailto:` and inline email addresses**, **`tel:` phone numbers**, **`@social` handles**, **social links** (GitHub, X/Twitter, LinkedIn, Instagram, YouTube), **RSS/Atom feeds**, **PDF/CSV/XLSX/DOCX assets**, **JavaScript/API endpoints (`/api/...`, `/graphql`)**, and **cloud storage bucket references (`*.s3.amazonaws.com`, GCS, Azure Blob)**.
-- **Phone Number OSINT (`inspect_phone_number`)**: Normalizes raw phone numbers to **E.164 format**, attributes country calling codes & regions across major ITU prefixes, classifies line structure, generates quoted OSINT search formats, and prepares messaging pivot links (`WhatsApp Web` / `Telegram`).
-- **Holehe-Style Email Recon (`scan_email`)**: Resolves mail provider (Google Workspace, Microsoft 365, Proton, etc.), detects disposable/role domains, checks **Gravatar**, **OpenPGP Keyserver**, **GitHub email search**, **Keybase**, optional **HaveIBeenPwned v3 (`HIBP_API_KEY`)**, optional **Hudson Rock infostealer check**, and optional installed **`holehe` Python plugin** — then auto-extracts candidate usernames (`alice` from `alice@company.com`) to pivot next.
-- **Username & Social Footprint (`scan_username`)**: Checks handles concurrently across **16 platforms** (`GitHub`, `GitLab`, `Dev.to`, `HackerNews`, `PyPI`, `npm`, `Crates.io`, `DockerHub`, `HuggingFace`, `Keybase`, `Reddit`, `Mastodon`, `Gravatar`, `Bitbucket`, `Chess.com`, `WordPress`), computes **Social-Analyzer confidence scores (`0–100%`)**, and generates handle permutations (`alice.dev`, `alice_dev`, `aliceofficial`).
-- **GitHub People Attribution (`_fetch_github_dossier`)**: Pulls public profile metadata, organization memberships (`/orgs`), top repositories, linked personal websites (`blog`), and **non-noreply commit author emails** from public GitHub push events (`/events/public`).
+### 1. Find Phone Numbers, Emails, Usernames & People Footprints
+- **Automated Web Contact Harvesting (`DocumentParser` + `Detective Mode`)**: Crawls target websites across internal and external links to automatically extract **`mailto:` and inline email addresses**, **`tel:` phone numbers**, **`@social` handles**, **social links** (`GitHub`, `X/Twitter`, `LinkedIn`, `Instagram`, `YouTube`), **RSS/Atom feeds**, **PDF/CSV/XLSX/DOCX documents**, **JavaScript API routes (`/api/...`, `/graphql`)**, **HTML author/generator metadata**, and **cloud storage bucket references (`*.s3.amazonaws.com`, `storage.googleapis.com`, Azure Blob)**.
+- **Phone Number OSINT (`inspect_phone_number`)**: Normalizes raw phone numbers to **E.164** (`+14155552671`), attributes country calling codes & regions across major ITU prefixes, classifies line structure, generates quoted OSINT search strings, and prepares direct messaging pivots (**WhatsApp Web** & **Telegram**).
+- **Holehe-Style Email Intelligence (`scan_email`)**: Identifies mail providers (Google Workspace, Microsoft 365, Proton, etc.), detects disposable or role mailboxes, checks **Gravatar**, **OpenPGP Keyserver**, **GitHub email search**, **Keybase**, optional **HaveIBeenPwned v3 (`HIBP_API_KEY`)**, optional **Hudson Rock infostealer check**, and optional installed **`holehe` Python plugin** — then extracts username candidates (`alice` from `alice@company.com`) to pivot next.
+- **16-Platform Username Scanner + Social-Analyzer Scoring (`scan_username`)**: Queries handles concurrently across `GitHub`, `GitLab`, `Dev.to`, `HackerNews`, `PyPI`, `npm`, `Crates.io`, `DockerHub`, `HuggingFace`, `Keybase`, `Reddit`, `Mastodon`, `Gravatar`, `Bitbucket`, `Chess.com`, and `WordPress`, scores match confidence (`0–100%`), and generates realistic handle permutations (`alice.dev`, `alice_dev`, `aliceofficial`).
+- **GitHub People & Code Attribution (`_fetch_github_dossier`)**: Pulls user bio, company, location, personal website (`blog`), organization memberships (`/orgs`), top repositories, and **non-noreply commit author emails** from public GitHub push events (`/events/public`).
 
 ### 2. Connect People, Contacts & Infrastructure Through Knowledge Graphs
-- **Multi-Hop Auto-OSINT Target Sweep (`run_auto_target_sweep`)**: Enter **any** starting clue (`https://github.com/user`, `example.com`, `1.1.1.1`, `alice@company.com`, `@handle`, `+14155552671`, `CVE-2024-3094`, `SHA-256`, or `0x...` wallet) with configurable **`1–3` pivot hops**. SPYDER auto-detects what the target is, pivots across related sites/emails/subdomains/IPs, and builds an entity relationship graph:
-  - `person_handle -> commits_with_email -> email`
-  - `person_handle -> has_account_on -> GitHub / PyPI / npm / Keybase`
-  - `person_handle -> member_of_org -> company_org`
-  - `person_handle -> links_to_domain -> personal_site.com`
-  - `domain -> has_subdomain -> staging.target.com -> resolves_to -> 93.184.216.34 -> exposes_port -> port-5432 / flagged_with_cve -> CVE-...`
-- **Find Hidden Connections (`HydraDB` + `NetworkX` + Interactive SVG Map)**:
-  - Open `/graph` to explore the **Entity Relationship Map** (zoom in/out, click any node to inspect its 1-hop neighbors and PageRank centrality, trace the **shortest topological path** between two seemingly unrelated people/domains/IPs via HydraDB `algo.SPpaths`, or click **`Run OSINT Sweep on Node →`** to expand the graph further).
+- **Multi-Hop Auto-OSINT Target Sweep (`run_auto_target_sweep`)**: Enter **any** single starting indicator (`https://github.com/user`, `example.com`, `1.1.1.1`, `alice@company.com`, `@handle`, `+14155552671`, `CVE-2024-3094`, `SHA-256`, or `0x...` wallet) with **`1–3` pivot hops**. SPYDER auto-detects the type, pivots across connected sites/emails/subdomains/IPs, and builds connected triples:
+  - `person_handle` `commits_with_email` → `developer@domain.com`
+  - `person_handle` `has_account_on` → `GitHub / PyPI / npm / Keybase`
+  - `person_handle` `member_of_org` → `CompanyOrg`
+  - `person_handle` `links_to_domain` → `personal-site.com`
+  - `domain.com` `has_subdomain` → `staging.domain.com` `resolves_to` → `IP` `exposes_port` → `port-5432` / `flagged_with_cve` → `CVE-...`
+- **Visual Graph Exploration & Path Discovery (`/graph` + HydraDB)**:
+  - Explore the **Entity Relationship Map** with zoom controls (`60%–180%`), degree sizing, PageRank centrality scores, 1-hop neighbor inspection (`algo.degree`), **shortest topological path traversal (`algo.SPpaths`)** connecting two separate targets through shared emails/domains/IPs, and **`Run OSINT Sweep on Node →`** to expand any discovered node on the spot.
 
-### 3. Infrastructure, Threat Intel, Crypto & Dork Recon (Inside SPYDER)
-- **Domain & Subdomain Recon (`run_domain_recon`)**: Passive Certificate Transparency subdomain enumeration (`crt.sh` with `HackerTarget` fallback), RDAP registrar/nameservers/dates, Google DNS-over-HTTPS (`MX`, `TXT`, `SPF`, `DMARC`), `/.well-known/security.txt`, `robots.txt` disallowed/hidden path discovery, Wayback Machine CDX historical snapshots, TLS certificate inspection, and A–F security header grading.
-- **IP / ASN / BGP / Port / CVE Intel (`run_ip_intel`)**: Reverse PTR lookup, **Shodan InternetDB** open ports/CPEs/CVEs, **RDAP IP CIDR & allocation**, Geo/ASN provider lookup, and **RIPEstat BGP prefix overview**.
-- **Crypto Wallet & Threat IOC Analysis**: Live read-only **Bitcoin (`blockstream.info`)** & **Ethereum/EVM (`cloudflare-eth.com`)** balance and transaction counts, **MD5/SHA-1/SHA-256/SHA-512/bcrypt** identification + **MalwareBazaar (`abuse.ch`)** lookup, live **CIRCL CVE** severity details, and a copy-ready **OSINT Dork Suite Builder** (exposed documents, admin/API paths, GitHub/Pastebin mentions, CT/archive links).
-- **753 Awesome OSINT Arsenal Tools Executable In-App**: Every catalog entry in [`osint_arsenal.json`](data/osint_arsenal.json) is mapped via [`osint_arsenal.py`](apps/api/src/crawlmind_api/agent/osint_arsenal.py) to a built-in `spyder_runner` with a **`Run in SPYDER`** button directly inside `/detective`.
+### 3. Hidden Attack Surface, Infra, Crypto, Malware & Dorks
+- **Domain, Certificate Transparency & Historical Recon (`run_domain_recon`)**: Zero-key subdomain enumeration via **`crt.sh`** with **`HackerTarget` hostsearch fallback**, **RDAP** registrar/nameserver lookup, **Google DNS-over-HTTPS** (`MX`, `TXT`, `SPF`, `DMARC`), **`/.well-known/security.txt`**, **`robots.txt` hidden/disallowed paths**, **Wayback Machine CDX historical URLs**, **TLS certificate metadata**, and **A–F security header grading**.
+- **IP, BGP ASN, Ports & CVE Triage (`run_ip_intel`)**: Reverse PTR lookup, **Shodan InternetDB** open ports/CPEs/hostnames/CVEs, **RDAP IP CIDR**, Geo/ASN org lookup, and **RIPEstat BGP prefix overview**.
+- **Blockchain Wallet, Hash & CVE Threat Intelligence**: Live read-only **Bitcoin (`blockstream.info`)** & **Ethereum/EVM (`cloudflare-eth.com`)** balance and tx counts, **MD5/SHA-1/SHA-256/SHA-512/bcrypt** detection + **MalwareBazaar (`abuse.ch`)** lookup, live **CIRCL CVE** scores/summaries, and copyable **OSINT Dork Suites** (exposed PDFs/spreadsheets, admin/login/GraphQL URLs, GitHub/Pastebin code mentions, CT/Wayback pivots).
+- **All 753 Awesome OSINT Arsenal Tools Run Inside SPYDER**: Every entry in [`osint_arsenal.json`](data/osint_arsenal.json) is mapped via [`osint_arsenal.py`](apps/api/src/crawlmind_api/agent/osint_arsenal.py) to a built-in `spyder_runner` with a 1-click **`Run in SPYDER`** button directly on `/detective`.
 
-### 4. Automated Risk Correlation, Watchlist Diff Alerts & Multi-Format Exports
-- **SpiderFoot-Style Risk Correlation (`correlate_osint_findings`)**: Automatically flags exposed databases (`MySQL`/`PostgreSQL`/`Redis`/`MongoDB`/`Elasticsearch`), SSH/RDP/VNC exposure, dev/staging subdomains, leaked API tokens/AWS keys, and missing SPF/DMARC with plain-English remediation advice.
-- **Continuous Target Watchlists & Diff Alerts (`research_scheduler`)**: Schedule recurring OSINT checks on domains/IPs/handles (`/research`) or run **`Check now`** to detect newly issued subdomains, newly opened ports, newly flagged CVEs, or security grade drift—broadcasting **`WATCHLIST_DIFF_ALERT`** events over WebSocket.
-- **Isolated Investigation Dossiers & Standard Exports**: Group multi-domain crawls and recon into persistent SQLite + HydraDB-isolated cases and export dossiers as **JSON**, **Markdown**, **STIX 2.1 Bundle**, **CSV**, or standalone **HTML Report**, plus tenant **Audit Log CSV/JSON** export.
+### 4. Automated Risk Correlations, Continuous Watchlists & Standard Exports
+- **SpiderFoot-Style Correlation (`correlate_osint_findings`)**: Highlights exposed databases (`MySQL`, `PostgreSQL`, `Redis`, `MongoDB`, `Elasticsearch`), SSH/RDP/VNC, dev/staging subdomains, leaked key/JWT patterns, and missing SPF/DMARC with clear remediation guidance.
+- **Continuous Target Watchlists & Diff Alerts (`/research`)**: Schedule recurring sweeps or click **`Check now`** to detect new subdomains, newly opened ports, newly reported CVEs, or header grade drops — saved to SQLite and broadcast via WebSocket (`WATCHLIST_DIFF_ALERT`).
+- **Isolated Investigation Dossiers & Multi-Format Exports**: Run isolated multi-domain investigations (`/detective`) with 7 separated intelligence buckets (`Evidence`, `Domains`, `Entities`, `Contacts`, `Assets & Data`, `Security`, `OSINT & HydraDB`) and export dossiers as **JSON**, **Markdown**, **STIX 2.1**, **CSV**, or standalone **HTML Report**, plus tenant **Audit Log CSV/JSON**.
+
+---
+
+## Real-World SPYDER Investigation Playbooks
+
+1. **Person → Company → Infrastructure Trace**:
+   - Paste a GitHub profile URL or `@handle` into **Full Target Sweep** (`2 hops`) on `/detective`.
+   - SPYDER checks 16 developer/package registries, fetches public GitHub orgs & commit emails, reconnoiters their linked website (`crt.sh`, RDAP, DNS, TLS, headers), resolves subdomains to IPs + Shodan ports/CVEs, and maps everything into **Knowledge Graph** (`/graph`).
+2. **Domain / Organization Attack-Surface Recon + Contact Harvesting**:
+   - Open an isolated investigation case on `/detective` (cross-domain enabled) or use **Domain & Subdomains** + **OSINT Dorks**.
+   - Harvest `mailto:` emails, `tel:` phone numbers, social handles, JS `/api/` routes, S3/GCS bucket links, `robots.txt` hidden admin paths, and historical Wayback endpoints — then click **Pivot Contacts** to scan discovered emails & handles automatically.
+3. **Continuous Target Monitoring**:
+   - Add target domains/IPs under `/research` Watchlists. Click **`Check now`** for a baseline snapshot; future checks automatically alert when new subdomains, ports, or CVEs appear.
 
 ---
 
@@ -66,26 +80,26 @@
 
 ```mermaid
 flowchart LR
-    Seed["Starting Clue (Phone / Email / @Handle / GitHub URL / Domain / IP / Wallet)"] --> Classify["SPYDER Auto-Classifier (osint_sweep.py)"]
+    Seed["Starting Clue - Phone Email Handle Domain IP Wallet"] --> Classify["SPYDER Auto-Classifier"]
 
-    Classify -->|"Handle / GitHub"| GH["GitHub Profile, Orgs, Repos & Public Commit Emails + 16-Site User-Scanner"]
-    Classify -->|"Email"| EM["Mail Provider, Gravatar, OpenPGP, GitHub, Keybase, HIBP & Role Check"]
-    Classify -->|"Phone"| PH["E.164 Normalization, ITU Region, Search Formats & WhatsApp/Telegram Pivots"]
-    Classify -->|"Domain / URL"| DOM["crt.sh + HackerTarget Subdomains, RDAP, DoH SPF/DMARC, Wayback, TLS, Crawler Contacts"]
-    Classify -->|"IP / Crypto / CVE"| NET["Shodan InternetDB Ports/CVEs, RDAP CIDR, RIPEstat BGP, Blockstream/ETH RPC, CIRCL CVE"]
+    Classify -->|"Handle or GitHub URL"| GH["GitHub Profile Orgs Repos Commit Emails and 16-Site Scan"]
+    Classify -->|"Email Address"| EM["Mail Provider Gravatar OpenPGP GitHub Keybase and HIBP"]
+    Classify -->|"Phone Number"| PH["E.164 Normalization ITU Region and Messaging Pivots"]
+    Classify -->|"Domain or URL"| DOM["CT Subdomains RDAP DoH Wayback TLS and Web Contacts"]
+    Classify -->|"IP Crypto or CVE"| NET["Shodan Ports CVEs RDAP BGP Crypto RPC and Threat Intel"]
 
-    GH -->|"Hop 2 Pivot: blog URL & commit emails"| DOM
-    EM -->|"Hop 2 Pivot: domain & local handle"| GH
-    DOM -->|"Hop 2 Pivot: harvested emails, phones & resolved IPs"| NET
+    GH -->|"Hop 2 Blog and Commit Emails"| DOM
+    EM -->|"Hop 2 Domain and Username"| GH
+    DOM -->|"Hop 2 Emails Phones and IPs"| NET
 
-    GH --> Graph["Unified Entity Graph (HydraDB OpenCypher + Local SQLite/NetworkX)"]
+    GH --> Graph["Unified HydraDB OpenCypher and SQLite Graph"]
     EM --> Graph
     PH --> Graph
     DOM --> Graph
     NET --> Graph
 
-    Graph --> Path["Trace Connections Between Any Two Entities (algo.SPpaths / PageRank / /graph Canvas)"]
-    Graph --> Correlate["Risk Correlator + STIX 2.1 / CSV / HTML / Markdown Dossier"]
+    Graph --> Path["Trace Shortest Paths and PageRank in Graph UI"]
+    Graph --> Correlate["Risk Correlator and STIX CSV HTML Markdown Export"]
 ```
 
 ---
@@ -94,40 +108,40 @@ flowchart LR
 
 ```mermaid
 flowchart TD
-    User["Investigator / Analyst (SPYDER Next.js Web UI or REST API)"] --> Gateway["FastAPI API Gateway (:8000)"]
+    User["Investigator or Analyst via Web UI or API"] --> Gateway["FastAPI API Gateway"]
 
-    subgraph Acquisition["Dual-Mode Crawler & Extractors"]
-        Gateway --> SSRF["SSRF Guard (Blocks Private IPs, Loopback & Cloud Metadata)"]
+    subgraph Acquisition["Dual-Mode Crawler and Extractors"]
+        Gateway --> SSRF["SSRF Guard blocking Private IPs and Metadata"]
         SSRF --> Mode{"Crawl Mode"}
-        Mode -->|"COMPLIANCE"| Legal["robots.txt, X-Robots-Tag, Rate Delay & PII Redaction"]
-        Mode -->|"UNRESTRICTED / DETECTIVE"| DemoCrawl["Bypass robots & noindex, Cross-Domain Pivot"]
-        Legal --> Fetcher["Async HTTP Fetcher (+ Optional Playwright SPA Renderer)"]
+        Mode -->|"COMPLIANCE"| Legal["robots.txt noindex Rate Delay and PII Redaction"]
+        Mode -->|"UNRESTRICTED or DETECTIVE"| DemoCrawl["Robots Bypass and Cross-Domain Pivot"]
+        Legal --> Fetcher["Async HTTP Fetcher with Optional Playwright SPA"]
         DemoCrawl --> Fetcher
-        Fetcher --> Parser["Parser (Emails, Phones, Handles, API Routes, S3/GCS Buckets, Tables, JSON-LD)"]
+        Fetcher --> Parser["Parser extracting Contacts Phones APIs Buckets and JSON-LD"]
     end
 
-    subgraph Intelligence["OSINT Execution & Correlation Engine"]
-        Gateway --> Sweep["Multi-Hop Auto-OSINT Sweep (osint_sweep.py)"]
-        Gateway --> Identity["Holehe Email + User-Scanner + Social-Analyzer (identity_osint.py)"]
-        Gateway --> Arsenal["753-Tool OSINT Arsenal Dispatcher (osint_arsenal.py)"]
+    subgraph Intelligence["OSINT Execution and Correlation Engine"]
+        Gateway --> Sweep["Multi-Hop Auto-OSINT Sweep"]
+        Gateway --> Identity["Holehe Email User-Scanner and Social-Analyzer"]
+        Gateway --> Arsenal["753-Tool OSINT Arsenal Dispatcher"]
         Sweep --> Correlator["SpiderFoot-Style Risk Correlator"]
         Identity --> Correlator
         Parser --> Correlator
-        Gateway --> Watchlist["Watchlist Monitor Loop & Exposure Diff Alerts (scheduler.py)"]
+        Gateway --> Watchlist["Watchlist Monitor Loop and Diff Alerts"]
     end
 
-    subgraph Storage["Persistence, Search & Graph Layer"]
-        Parser --> Chunker["Semantic Chunker -> Hybrid RAG (Dense Vectors + BM25 RRF)"]
-        Sweep --> Hydra["HydraDB (OpenCypher + GraphBLAS + X-Graph-Namespace)"]
-        Correlator --> SQLite["SQLite Store (Chunks, Triples, Jobs, Cases, Sweeps, Schedules)"]
+    subgraph Storage["Persistence Search and Graph Layer"]
+        Parser --> Chunker["Semantic Chunker to Hybrid BM25 and Vector Search"]
+        Sweep --> Hydra["HydraDB OpenCypher and GraphBLAS Scopes"]
+        Correlator --> SQLite["SQLite Persistence for Cases Sweeps Jobs and Schedules"]
         Hydra -.->|"Offline fallback"| NetworkX["Local NetworkX Analytics Cache"]
     end
 
-    Gateway --> Jarvis["J.A.R.V.I.S. Agent (Native OpenAI/Gemini Tool-Calling + Deterministic Router)"]
+    Gateway --> Jarvis["J.A.R.V.I.S. AI Agent with Tool-Calling and Deterministic Router"]
     Hydra --> Jarvis
     Chunker --> Jarvis
     Sweep --> Jarvis
-    Watchlist --> Telemetry["WebSocket & HTTP Telemetry Bus"]
+    Watchlist --> Telemetry["WebSocket and HTTP Telemetry Bus"]
     Telemetry --> User
 ```
 
@@ -137,22 +151,22 @@ flowchart TD
 
 ```mermaid
 sequenceDiagram
-    participant UI as SPYDER /detective UI
-    participant API as FastAPI (/osint/auto-sweep)
-    participant Sweep as Auto-Sweep Engine (1-3 Hops)
+    participant UI as SPYDER Detective UI
+    participant API as FastAPI Auto-Sweep API
+    participant Sweep as Auto-Sweep Engine
     participant Feeds as Passive OSINT Feeds
-    participant Graph as HydraDB + SQLite
+    participant Graph as HydraDB and SQLite
 
-    UI->>API: POST { target, max_hops: 2, sync_to_graph: true }
-    API->>Sweep: classify_osint_target(target)
-    Sweep->>Feeds: Hop 1 parallel fan-out (GitHub/User-Scanner, Email, Domain/CT, IP/Shodan/RDAP, Phone, Crypto, CVE)
-    Feeds-->>Sweep: Raw profiles, commit emails, subdomains, IPs, ports, CVEs
-    Sweep->>Feeds: Hop 2-3 recursive pivots (linked websites, subdomain IPs, commit emails)
-    Feeds-->>Sweep: Expanded infrastructure & identity matches
-    Sweep->>Sweep: Run correlate_osint_findings() & build risk headlines
-    Sweep->>Graph: Sync deduplicated EntityTriples into sweep-<target> namespace & persist sweep JSON
-    Graph-->>API: Synced triple count & namespace
-    API-->>UI: Return structured dossier, correlations, dorks & persisted sweep pill
+    UI->>API: POST target with max_hops and sync_to_graph
+    API->>Sweep: Classify indicator type and normalize target
+    Sweep->>Feeds: Hop 1 parallel scan across infra identity phone crypto or CVE feeds
+    Feeds-->>Sweep: Return profiles commit emails subdomains IPs ports and CVEs
+    Sweep->>Feeds: Hop 2 and Hop 3 recursive pivots across linked blogs IPs and emails
+    Feeds-->>Sweep: Return expanded infrastructure and identity matches
+    Sweep->>Sweep: Evaluate risk correlation rules
+    Sweep->>Graph: Sync entity triples into isolated sweep namespace and save dossier
+    Graph-->>API: Return synced triple count and namespace
+    API-->>UI: Render structured dossier correlations dorks and persisted sweep pill
 ```
 
 ---
@@ -163,21 +177,21 @@ HydraDB (`hydra-db/hydradb`) is an object-store-native graph database built on S
 
 ```mermaid
 flowchart LR
-    SPY["SPYDER Sweeps, Crawls & Detective Cases"] --> VID["56-bit blake2b entity_vertex_id"]
-    VID --> NS["Select Scope: X-Graph-Namespace"]
-    NS -->|"Global"| DefNS["namespace: default"]
-    NS -->|"Case / Sweep"| CaseNS["namespace: detective-* / sweep-*"]
+    SPY["SPYDER Sweeps Crawls and Cases"] --> VID["56-bit blake2b Vertex Hashing"]
+    VID --> NS["Select X-Graph-Namespace Scope"]
+    NS -->|"Global"| DefNS["Default Workspace Namespace"]
+    NS -->|"Case or Sweep"| CaseNS["Isolated Detective or Sweep Namespace"]
 
     DefNS --> Write["Two-Phase OpenCypher HTTP Batch Write"]
     CaseNS --> Write
-    Write --> HydraNode["HydraDB graph-node (/v1/graphs/{graph_id}/query)"]
+    Write --> HydraNode["HydraDB graph-node Query API"]
 
-    HydraNode --> ReadPath["GraphBLAS Shortest Path (CALL algo.SPpaths)"]
-    HydraNode --> ReadDeg["Vertex Degree (CALL algo.degree)"]
-    HydraNode --> ReadPrefix["Prefix Search (WHERE n.name STARTS WITH)"]
+    HydraNode --> ReadPath["GraphBLAS Shortest Path via algo.SPpaths"]
+    HydraNode --> ReadDeg["Vertex Degree via algo.degree"]
+    HydraNode --> ReadPrefix["Prefix Search via STARTS WITH"]
 ```
 
-1. **Deterministic 56-bit Addressing (`entity_vertex_id`)**: Hashes entity strings (names, emails, phones, domains, IPs, wallets) into positive integer node IDs while preserving readable `n.name` and `n.kind` properties.
+1. **Deterministic 56-bit Addressing (`entity_vertex_id`)**: Hashes entity strings (people, emails, phone numbers, domains, IPs, wallets) into positive integer node IDs while preserving readable `n.name` and `n.kind` properties.
 2. **Two-Phase OpenCypher Batch Writes**: Upserts nodes in batches (`<= 1000`) via `UNWIND $rows AS row MERGE`, then links provenance-tagged `LINKED_TO` edges (`predicate`, `confidence`, `source_url`, `case_id`).
 3. **Scope Isolation via `X-Graph-Namespace`**: Each investigation (`detective-<case_id>`) and Auto-OSINT sweep (`sweep-<target>`) isolates its triples cleanly while falling back automatically to NetworkX + SQLite when HydraDB is disabled or unreachable.
 
@@ -187,14 +201,14 @@ flowchart LR
 
 ```mermaid
 flowchart TD
-    Cmd["Plain-English Command in /jarvis"] --> KeyCheck{"LLM Key Configured? (OpenAI / Gemini)"}
-    KeyCheck -->|"Yes"| FC["Native Function-Calling Agent Loop (up to 4 autonomous tool calls)"]
-    KeyCheck -->|"No (Offline / Local)"| DetRouter["Deterministic Intent & Indicator Router"]
+    Cmd["Plain-English Command in J.A.R.V.I.S."] --> KeyCheck{"OpenAI or Gemini Key Configured"}
+    KeyCheck -->|"Yes"| FC["Native Function-Calling Agent Loop up to 4 Tool Steps"]
+    KeyCheck -->|"No"| DetRouter["Deterministic Intent and Indicator Router"]
 
-    FC --> Tools["Tool Registry: spyder_auto_sweep, ip_intel, scan_username, scan_email, analyze_hash_cve, graph_neighbors, list_watchlists"]
-    DetRouter --> Sec["SSRF Check & Auto-Dispatch: Bare Domains, GitHub URLs, IPs, CVEs, Hashes, Phones, Crypto, Dorks, Cypher, RAG"]
+    FC --> Tools["Tool Registry including Auto-Sweep IP Recon Username Email Hash Graph and Watchlists"]
+    DetRouter --> Sec["SSRF Check and Auto-Dispatch for Domains GitHub IPs CVEs Phones Crypto and Cypher"]
 
-    Tools --> Reply["Grounded Briefing + Step-by-Step Execution Trace + Source Citations"]
+    Tools --> Reply["Grounded Briefing with Execution Trace and Citations"]
     Sec --> Reply
 ```
 
