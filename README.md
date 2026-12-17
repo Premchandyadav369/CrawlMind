@@ -1,6 +1,6 @@
 # SPYDER Enterprise (formerly CrawlMind)
 
-### OSINT Execution Studio, Dual-Mode Crawling, HydraDB Knowledge Graph, Hybrid RAG & J.A.R.V.I.S. Intelligence Platform
+### End-to-End OSINT Studio, People & Contact Graph Intelligence, Multi-Hop Target Sweeps, HydraDB Knowledge Graph & J.A.R.V.I.S. AI Investigator
 
 [![Python Version](https://img.shields.io/badge/python-3.11%2B-blue.svg)](https://www.python.org/)
 [![Next.js](https://img.shields.io/badge/next.js-14.2%2B-black.svg)](https://nextjs.org/)
@@ -9,159 +9,177 @@
 [![Vercel Ready](https://img.shields.io/badge/deploy-vercel-000000.svg)](https://vercel.com)
 [![License](https://img.shields.io/badge/license-MIT-green.svg)](LICENSE)
 
-**SPYDER** (formerly CrawlMind) is a full-stack OSINT & web intelligence platform with an **In-App OSINT Execution Studio** (running Domain/CT/RDAP/DoH, IP/Shodan/ASN, User-Scanner, Holehe Email, Phone E.164, Crypto Wallet, Hash/CVE, and Dork modules natively inside the app), **Detective Mode**, **HydraDB** Knowledge Graph, and **J.A.R.V.I.S.** autonomous AI investigator. It pairs a dual-mode asynchronous crawler (**Compliant Pilot Mode** & **Non-Compliance Demo Mode**) with zero-key passive infrastructure OSINT, cross-platform identity footprinting, SpiderFoot-inspired risk correlation, hybrid dense + BM25 search, and isolated per-case OpenCypher/GraphBLAS graphs stored in [HydraDB](https://github.com/hydra-db/hydradb).
+**SPYDER** is a unified **OSINT & Web Intelligence Platform** built for analysts, security researchers, and investigators. From a single clean web console (or J.A.R.V.I.S. natural-language prompt), SPYDER lets you **find phone numbers, emails, usernames, leaked endpoints, domains, IPs, CVEs, and blockchain wallets**, run **all 753 Awesome OSINT Arsenal modules directly inside the app**, and **connect people, accounts, organizations, and infrastructure together through Knowledge Graphs** backed by [HydraDB](https://github.com/hydra-db/hydradb) (`OpenCypher` + `GraphBLAS`).
 
 ---
 
 ## Table of Contents
 
-1. [System Architecture & Flow Diagrams](#system-architecture--flow-diagrams)
-2. [How We Integrated HydraDB](#how-we-integrated-hydradb)
-3. [OSINT & Detective Studio Flow](#osint--detective-studio-flow)
-4. [J.A.R.V.I.S. AI Investigator Flow](#jarvis-ai-investigator-flow)
-5. [Crawl Modes & Legal Compliance](#crawl-modes--legal-compliance)
-6. [Web Platform Pages](#web-platform-pages)
-7. [Repository Structure](#repository-structure)
-8. [Local Development & Docker Setup](#local-development--docker-setup)
-9. [Deploying to Vercel](#deploying-to-vercel)
-10. [Key REST & WebSocket Endpoints](#key-rest--websocket-endpoints)
-11. [License](#license)
+1. [What SPYDER Can Do End-to-End](#what-spyder-can-do-end-to-end)
+2. [How People, Numbers, Emails & Infrastructure Connect in the Graph](#how-people-numbers-emails--infrastructure-connect-in-the-graph)
+3. [System Architecture Flow Diagram](#system-architecture-flow-diagram)
+4. [Auto-OSINT Multi-Hop Target Sweep Flow](#auto-osint-multi-hop-target-sweep-flow)
+5. [How We Integrated HydraDB](#how-we-integrated-hydradb)
+6. [J.A.R.V.I.S. AI Investigator Flow](#jarvis-ai-investigator-flow)
+7. [Crawl Modes, Legal Controls & Clean Slate](#crawl-modes-legal-controls--clean-slate)
+8. [Web Platform Pages](#web-platform-pages)
+9. [Repository Structure](#repository-structure)
+10. [Local Development, Docker & Vercel Deployment](#local-development-docker--vercel-deployment)
+11. [Complete REST & WebSocket API Reference](#complete-rest--websocket-api-reference)
+12. [License](#license)
 
 ---
 
-## System Architecture & Flow Diagrams
+## What SPYDER Can Do End-to-End
+
+### 1. Discover Phone Numbers, Emails, Usernames & People
+- **Automated Page Contact Harvesting (`DocumentParser` + `Detective Mode`)**: Crawls target websites across internal and external domains to automatically extract **`mailto:` and inline email addresses**, **`tel:` phone numbers**, **`@social` handles**, **social links** (GitHub, X/Twitter, LinkedIn, Instagram, YouTube), **RSS/Atom feeds**, **PDF/CSV/XLSX/DOCX assets**, **JavaScript/API endpoints (`/api/...`, `/graphql`)**, and **cloud storage bucket references (`*.s3.amazonaws.com`, GCS, Azure Blob)**.
+- **Phone Number OSINT (`inspect_phone_number`)**: Normalizes raw phone numbers to **E.164 format**, attributes country calling codes & regions across major ITU prefixes, classifies line structure, generates quoted OSINT search formats, and prepares messaging pivot links (`WhatsApp Web` / `Telegram`).
+- **Holehe-Style Email Recon (`scan_email`)**: Resolves mail provider (Google Workspace, Microsoft 365, Proton, etc.), detects disposable/role domains, checks **Gravatar**, **OpenPGP Keyserver**, **GitHub email search**, **Keybase**, optional **HaveIBeenPwned v3 (`HIBP_API_KEY`)**, optional **Hudson Rock infostealer check**, and optional installed **`holehe` Python plugin** — then auto-extracts candidate usernames (`alice` from `alice@company.com`) to pivot next.
+- **Username & Social Footprint (`scan_username`)**: Checks handles concurrently across **16 platforms** (`GitHub`, `GitLab`, `Dev.to`, `HackerNews`, `PyPI`, `npm`, `Crates.io`, `DockerHub`, `HuggingFace`, `Keybase`, `Reddit`, `Mastodon`, `Gravatar`, `Bitbucket`, `Chess.com`, `WordPress`), computes **Social-Analyzer confidence scores (`0–100%`)**, and generates handle permutations (`alice.dev`, `alice_dev`, `aliceofficial`).
+- **GitHub People Attribution (`_fetch_github_dossier`)**: Pulls public profile metadata, organization memberships (`/orgs`), top repositories, linked personal websites (`blog`), and **non-noreply commit author emails** from public GitHub push events (`/events/public`).
+
+### 2. Connect People, Contacts & Infrastructure Through Knowledge Graphs
+- **Multi-Hop Auto-OSINT Target Sweep (`run_auto_target_sweep`)**: Enter **any** starting clue (`https://github.com/user`, `example.com`, `1.1.1.1`, `alice@company.com`, `@handle`, `+14155552671`, `CVE-2024-3094`, `SHA-256`, or `0x...` wallet) with configurable **`1–3` pivot hops**. SPYDER auto-detects what the target is, pivots across related sites/emails/subdomains/IPs, and builds an entity relationship graph:
+  - `person_handle -> commits_with_email -> email`
+  - `person_handle -> has_account_on -> GitHub / PyPI / npm / Keybase`
+  - `person_handle -> member_of_org -> company_org`
+  - `person_handle -> links_to_domain -> personal_site.com`
+  - `domain -> has_subdomain -> staging.target.com -> resolves_to -> 93.184.216.34 -> exposes_port -> port-5432 / flagged_with_cve -> CVE-...`
+- **Find Hidden Connections (`HydraDB` + `NetworkX` + Interactive SVG Map)**:
+  - Open `/graph` to explore the **Entity Relationship Map** (zoom in/out, click any node to inspect its 1-hop neighbors and PageRank centrality, trace the **shortest topological path** between two seemingly unrelated people/domains/IPs via HydraDB `algo.SPpaths`, or click **`Run OSINT Sweep on Node →`** to expand the graph further).
+
+### 3. Infrastructure, Threat Intel, Crypto & Dork Recon (Inside SPYDER)
+- **Domain & Subdomain Recon (`run_domain_recon`)**: Passive Certificate Transparency subdomain enumeration (`crt.sh` with `HackerTarget` fallback), RDAP registrar/nameservers/dates, Google DNS-over-HTTPS (`MX`, `TXT`, `SPF`, `DMARC`), `/.well-known/security.txt`, `robots.txt` disallowed/hidden path discovery, Wayback Machine CDX historical snapshots, TLS certificate inspection, and A–F security header grading.
+- **IP / ASN / BGP / Port / CVE Intel (`run_ip_intel`)**: Reverse PTR lookup, **Shodan InternetDB** open ports/CPEs/CVEs, **RDAP IP CIDR & allocation**, Geo/ASN provider lookup, and **RIPEstat BGP prefix overview**.
+- **Crypto Wallet & Threat IOC Analysis**: Live read-only **Bitcoin (`blockstream.info`)** & **Ethereum/EVM (`cloudflare-eth.com`)** balance and transaction counts, **MD5/SHA-1/SHA-256/SHA-512/bcrypt** identification + **MalwareBazaar (`abuse.ch`)** lookup, live **CIRCL CVE** severity details, and a copy-ready **OSINT Dork Suite Builder** (exposed documents, admin/API paths, GitHub/Pastebin mentions, CT/archive links).
+- **753 Awesome OSINT Arsenal Tools Executable In-App**: Every catalog entry in [`osint_arsenal.json`](data/osint_arsenal.json) is mapped via [`osint_arsenal.py`](apps/api/src/crawlmind_api/agent/osint_arsenal.py) to a built-in `spyder_runner` with a **`Run in SPYDER`** button directly inside `/detective`.
+
+### 4. Automated Risk Correlation, Watchlist Diff Alerts & Multi-Format Exports
+- **SpiderFoot-Style Risk Correlation (`correlate_osint_findings`)**: Automatically flags exposed databases (`MySQL`/`PostgreSQL`/`Redis`/`MongoDB`/`Elasticsearch`), SSH/RDP/VNC exposure, dev/staging subdomains, leaked API tokens/AWS keys, and missing SPF/DMARC with plain-English remediation advice.
+- **Continuous Target Watchlists & Diff Alerts (`research_scheduler`)**: Schedule recurring OSINT checks on domains/IPs/handles (`/research`) or run **`Check now`** to detect newly issued subdomains, newly opened ports, newly flagged CVEs, or security grade drift—broadcasting **`WATCHLIST_DIFF_ALERT`** events over WebSocket.
+- **Isolated Investigation Dossiers & Standard Exports**: Group multi-domain crawls and recon into persistent SQLite + HydraDB-isolated cases and export dossiers as **JSON**, **Markdown**, **STIX 2.1 Bundle**, **CSV**, or standalone **HTML Report**, plus tenant **Audit Log CSV/JSON** export.
+
+---
+
+## How People, Numbers, Emails & Infrastructure Connect in the Graph
+
+```mermaid
+flowchart LR
+    Seed["Starting Clue (Phone / Email / @Handle / GitHub URL / Domain / IP / Wallet)"] --> Classify["SPYDER Auto-Classifier (osint_sweep.py)"]
+
+    Classify -->|"Handle / GitHub"| GH["GitHub Profile, Orgs, Repos & Public Commit Emails + 16-Site User-Scanner"]
+    Classify -->|"Email"| EM["Mail Provider, Gravatar, OpenPGP, GitHub, Keybase, HIBP & Role Check"]
+    Classify -->|"Phone"| PH["E.164 Normalization, ITU Region, Search Formats & WhatsApp/Telegram Pivots"]
+    Classify -->|"Domain / URL"| DOM["crt.sh + HackerTarget Subdomains, RDAP, DoH SPF/DMARC, Wayback, TLS, Crawler Contacts"]
+    Classify -->|"IP / Crypto / CVE"| NET["Shodan InternetDB Ports/CVEs, RDAP CIDR, RIPEstat BGP, Blockstream/ETH RPC, CIRCL CVE"]
+
+    GH -->|"Hop 2 Pivot: blog URL & commit emails"| DOM
+    EM -->|"Hop 2 Pivot: domain & local handle"| GH
+    DOM -->|"Hop 2 Pivot: harvested emails, phones & resolved IPs"| NET
+
+    GH --> Graph["Unified Entity Graph (HydraDB OpenCypher + Local SQLite/NetworkX)"]
+    EM --> Graph
+    PH --> Graph
+    DOM --> Graph
+    NET --> Graph
+
+    Graph --> Path["Trace Connections Between Any Two Entities (algo.SPpaths / PageRank / /graph Canvas)"]
+    Graph --> Correlate["Risk Correlator + STIX 2.1 / CSV / HTML / Markdown Dossier"]
+```
+
+---
+
+## System Architecture Flow Diagram
 
 ```mermaid
 flowchart TD
-    User["User or Analyst (Next.js Web App / API)"] --> Gateway["FastAPI API Gateway"]
+    User["Investigator / Analyst (SPYDER Next.js Web UI or REST API)"] --> Gateway["FastAPI API Gateway (:8000)"]
 
-    subgraph Crawler["Dual-Mode Crawler & Safety Layer"]
-        Gateway --> SSRF["SSRF Guard (Blocks Private IPs & Metadata)"]
+    subgraph Acquisition["Dual-Mode Crawler & Extractors"]
+        Gateway --> SSRF["SSRF Guard (Blocks Private IPs, Loopback & Cloud Metadata)"]
         SSRF --> Mode{"Crawl Mode"}
-        Mode -->|"COMPLIANCE"| Legal["robots.txt, X-Robots-Tag, Delay & PII Redaction"]
-        Mode -->|"UNRESTRICTED / DETECTIVE"| DemoCrawl["Bypass robots & noindex, Cross-Domain Pivot, 0s Delay"]
-        Legal --> Fetcher["Async HTTP Fetcher"]
+        Mode -->|"COMPLIANCE"| Legal["robots.txt, X-Robots-Tag, Rate Delay & PII Redaction"]
+        Mode -->|"UNRESTRICTED / DETECTIVE"| DemoCrawl["Bypass robots & noindex, Cross-Domain Pivot"]
+        Legal --> Fetcher["Async HTTP Fetcher (+ Optional Playwright SPA Renderer)"]
         DemoCrawl --> Fetcher
-        Fetcher --> Parser["Multi-Format Parser (HTML, Tables, JSON-LD, IOCs, Assets)"]
+        Fetcher --> Parser["Parser (Emails, Phones, Handles, API Routes, S3/GCS Buckets, Tables, JSON-LD)"]
     end
 
-    subgraph Storage["RAG & Knowledge Graph Layer"]
-        Parser --> Chunker["Semantic Chunker (500w / 50w overlap)"]
-        Chunker --> RRF["Hybrid RAG (Dense Vectors + Sparse BM25 via RRF)"]
-        Parser --> Triples["Entity Triple & Domain Relation Extractor"]
-        Triples --> Hydra["HydraDB (OpenCypher + GraphBLAS + S3/SlateDB)"]
-        Triples -.->|"Offline fallback"| NetworkX["Local NetworkX + SQLite Cache"]
+    subgraph Intelligence["OSINT Execution & Correlation Engine"]
+        Gateway --> Sweep["Multi-Hop Auto-OSINT Sweep (osint_sweep.py)"]
+        Gateway --> Identity["Holehe Email + User-Scanner + Social-Analyzer (identity_osint.py)"]
+        Gateway --> Arsenal["753-Tool OSINT Arsenal Dispatcher (osint_arsenal.py)"]
+        Sweep --> Correlator["SpiderFoot-Style Risk Correlator"]
+        Identity --> Correlator
+        Parser --> Correlator
+        Gateway --> Watchlist["Watchlist Monitor Loop & Exposure Diff Alerts (scheduler.py)"]
     end
 
-    subgraph Intelligence["OSINT Studio & J.A.R.V.I.S."]
-        Gateway --> OSINT["Passive Infra, Identity Pivot & Risk Correlator"]
-        OSINT --> Hydra
-        Gateway --> Jarvis["J.A.R.V.I.S. Multi-Tool Orchestrator"]
-        RRF --> Jarvis
-        Hydra --> Jarvis
-        OSINT --> Jarvis
+    subgraph Storage["Persistence, Search & Graph Layer"]
+        Parser --> Chunker["Semantic Chunker -> Hybrid RAG (Dense Vectors + BM25 RRF)"]
+        Sweep --> Hydra["HydraDB (OpenCypher + GraphBLAS + X-Graph-Namespace)"]
+        Correlator --> SQLite["SQLite Store (Chunks, Triples, Jobs, Cases, Sweeps, Schedules)"]
+        Hydra -.->|"Offline fallback"| NetworkX["Local NetworkX Analytics Cache"]
     end
 
-    Fetcher --> Telemetry["WebSocket & HTTP Telemetry Stream"]
+    Gateway --> Jarvis["J.A.R.V.I.S. Agent (Native OpenAI/Gemini Tool-Calling + Deterministic Router)"]
+    Hydra --> Jarvis
+    Chunker --> Jarvis
+    Sweep --> Jarvis
+    Watchlist --> Telemetry["WebSocket & HTTP Telemetry Bus"]
     Telemetry --> User
+```
+
+---
+
+## Auto-OSINT Multi-Hop Target Sweep Flow
+
+```mermaid
+sequenceDiagram
+    participant UI as SPYDER /detective UI
+    participant API as FastAPI (/osint/auto-sweep)
+    participant Sweep as Auto-Sweep Engine (1-3 Hops)
+    participant Feeds as Passive OSINT Feeds
+    participant Graph as HydraDB + SQLite
+
+    UI->>API: POST { target, max_hops: 2, sync_to_graph: true }
+    API->>Sweep: classify_osint_target(target)
+    Sweep->>Feeds: Hop 1 parallel fan-out (GitHub/User-Scanner, Email, Domain/CT, IP/Shodan/RDAP, Phone, Crypto, CVE)
+    Feeds-->>Sweep: Raw profiles, commit emails, subdomains, IPs, ports, CVEs
+    Sweep->>Feeds: Hop 2-3 recursive pivots (linked websites, subdomain IPs, commit emails)
+    Feeds-->>Sweep: Expanded infrastructure & identity matches
+    Sweep->>Sweep: Run correlate_osint_findings() & build risk headlines
+    Sweep->>Graph: Sync deduplicated EntityTriples into sweep-<target> namespace & persist sweep JSON
+    Graph-->>API: Synced triple count & namespace
+    API-->>UI: Return structured dossier, correlations, dorks & persisted sweep pill
 ```
 
 ---
 
 ## How We Integrated HydraDB
 
-HydraDB (`hydra-db/hydradb`) is an object-store-native graph database built on SlateDB, OpenCypher, and SuiteSparse GraphBLAS. Because HydraDB uses distinct protocol semantics compared to standard Neo4j HTTP endpoints, CrawlMind implements a dedicated adapter in [hydradb.py](apps/api/src/crawlmind_api/graph/hydradb.py) wired into [store.py](apps/api/src/crawlmind_api/graph/store.py), [analytics.py](apps/api/src/crawlmind_api/graph/analytics.py), and [detective.py](apps/api/src/crawlmind_api/agent/detective.py).
-
-### Architectural Integration Flow
+HydraDB (`hydra-db/hydradb`) is an object-store-native graph database built on SlateDB, OpenCypher, and SuiteSparse GraphBLAS. SPYDER integrates directly with HydraDB in [`hydradb.py`](apps/api/src/crawlmind_api/graph/hydradb.py), [`store.py`](apps/api/src/crawlmind_api/graph/store.py), [`analytics.py`](apps/api/src/crawlmind_api/graph/analytics.py), and [`detective.py`](apps/api/src/crawlmind_api/agent/detective.py):
 
 ```mermaid
 flowchart LR
-    CM["CrawlMind Extractors & Detective Cases"] --> VID["Deterministic 56-bit blake2b entity_vertex_id"]
-    VID --> NS["Select Scope Header: X-Graph-Namespace"]
-    NS -->|"Default Graph"| DefNS["namespace: default"]
-    NS -->|"Isolated Case"| CaseNS["namespace: detective-case_id"]
+    SPY["SPYDER Sweeps, Crawls & Detective Cases"] --> VID["56-bit blake2b entity_vertex_id"]
+    VID --> NS["Select Scope: X-Graph-Namespace"]
+    NS -->|"Global"| DefNS["namespace: default"]
+    NS -->|"Case / Sweep"| CaseNS["namespace: detective-* / sweep-*"]
 
     DefNS --> Write["Two-Phase OpenCypher HTTP Batch Write"]
     CaseNS --> Write
-
-    Write --> P1["Phase 1: UNWIND MERGE Nodes (SET n:KnowledgeEntity)"]
-    P1 --> P2["Phase 2: MERGE Edges with Provenance or UNWIND CREATE (>100 rows)"]
-    P2 --> HydraNode["HydraDB graph-node (/v1/graphs/{graph_id}/query)"]
+    Write --> HydraNode["HydraDB graph-node (/v1/graphs/{graph_id}/query)"]
 
     HydraNode --> ReadPath["GraphBLAS Shortest Path (CALL algo.SPpaths)"]
     HydraNode --> ReadDeg["Vertex Degree (CALL algo.degree)"]
     HydraNode --> ReadPrefix["Prefix Search (WHERE n.name STARTS WITH)"]
-    HydraNode --> CellDec["Typed Cell Decoder (handles null, vertex_id, list, 422)"]
 ```
 
-### HydraDB Sequence & Resilience Model
-
-```mermaid
-sequenceDiagram
-    participant App as CrawlMind API
-    participant Adapter as HydraDBClient (hydradb.py)
-    participant DB as HydraDB graph-node
-    participant Local as NetworkX + SQLite Fallback
-
-    App->>Adapter: upsert_triples_sync(triples, namespace="detective-case_abc")
-    Adapter->>Adapter: Hash string entity names via blake2b -> uint64 id
-    Adapter->>DB: POST /v1/graphs/{id}/query (UNWIND $rows MERGE nodes, <=1000/batch)
-    DB-->>Adapter: Rows committed to SlateDB WAL
-    Adapter->>DB: POST /v1/graphs/{id}/query (MERGE/CREATE LINKED_TO edges + source_url)
-    DB-->>Adapter: Bookmark & read_epoch
-
-    App->>Adapter: shortest_path_sync(source, target, namespace)
-    alt HydraDB reachable
-        Adapter->>DB: CALL algo.SPpaths(...) + UNWIND node name lookup
-        DB-->>Adapter: Ordered path nodes & hops (hydradb-graphblas)
-    else HydraDB disabled or unreachable
-        Adapter-->>Local: Fallback automatically to NetworkX shortest_path & PageRank
-        Local-->>App: Seamless graph result without downtime
-    end
-```
-
-### Key Engineering Details Solved for HydraDB
-1. **Deterministic Entity-to-Integer Addressing (`entity_vertex_id`)**: HydraDB nodes require non-negative integer `id` keys rather than raw string primary keys. CrawlMind hashes entity names deterministically via 56-bit `blake2b` into positive vertex IDs while persisting human-readable `n.name` and `n.kind` properties.
-2. **Two-Phase Idempotent OpenCypher Batching (`upsert_triples_sync`)**:
-   - **Phase 1**: Chunks up to `1000` nodes (`<= 1024` admission cap) via `UNWIND $rows AS row MERGE (n {id: row.id}) SET n:KnowledgeEntity, n.name = row.name, n.kind = row.kind`.
-   - **Phase 2**: Uses idempotent single-statement `MERGE (a:KnowledgeEntity {id: $src})-[:LINKED_TO {predicate, confidence, source_url, case_id}]->(b:KnowledgeEntity {id: $dst})` up to 100 edges, or `UNWIND $rows AS row CREATE ...` for high-volume bulk ingestion.
-3. **Per-Case Multi-Tenant Isolation via `X-Graph-Namespace`**: Every Detective Investigation Case (`case_id`) maps dynamically to an isolated HydraDB scope (`detective-<case_id>`), keeping cross-domain OSINT targets, leaked emails, CT subdomains, and CVE edges cleanly separated without deploying separate clusters.
-4. **GraphBLAS & OpenCypher Read Primitives**:
-   - `CALL algo.SPpaths(...)`: Shortest topological path connecting any two entities across up to 6 hops.
-   - `CALL algo.degree(...)` + 1-hop `MATCH`: Live neighborhood degree and edge inspection on `/graph`.
-   - `WHERE n.name STARTS WITH $prefix`: Prefix entity resolution compatible with HydraDB's OpenCypher dialect rules.
-5. **Defensive Protocol Parsing**: Safely handles omitted `"value"` keys on `{"type": "null"}` cells, `"vertex_id"` scalar typing, JSON error envelopes, and bare text `422` validation rejections, with automatic fallback to local NetworkX + SQLite when offline.
-
----
-
-## OSINT & Detective Studio Flow
-
-CrawlMind combines passive infrastructure intelligence, identity scanning (inspired by *Holehe*, *User-Scanner*, and *Social-Analyzer*), automated *SpiderFoot*-style risk correlation, and the 753-tool *Awesome OSINT Arsenal* into one workflow:
-
-```mermaid
-flowchart LR
-    Seed["Target Input: URL, Domain, Username, or Email"] --> Split{"OSINT Pipeline"}
-
-    Split -->|"Domain / URL"| Infra["Passive Infra Recon (No API Keys)"]
-    Infra --> CRT["crt.sh Certificate Transparency Subdomains"]
-    Infra --> IDB["Shodan InternetDB (Open Ports & CVEs)"]
-    Infra --> RDAP["RDAP Registrar & Creation Dates"]
-    Infra --> DoH["Google DoH (MX, TXT, SPF, DMARC)"]
-    Infra --> SecWB["security.txt, robots.txt Routes & Wayback CDX"]
-
-    Split -->|"Username / Email"| Identity["Identity & Cross-Pivot Engine"]
-    Identity --> UScan["16-Platform Username Scan + 0-100 Score & Handle Permutations"]
-    Identity --> EScan["Email Checks (Gravatar, OpenPGP, GitHub, Keybase + Holehe Bridge)"]
-
-    CRT --> Correlator["SpiderFoot-Style Risk Correlator (HIGH / MEDIUM / INFO)"]
-    IDB --> Correlator
-    DoH --> Correlator
-    UScan --> Correlator
-    EScan --> Correlator
-
-    Correlator --> Arsenal["Awesome OSINT Arsenal Recommender (753 Tools)"]
-    Correlator --> Dossier["Isolated Case Dossier (JSON / Markdown) & HydraDB Scope"]
-```
+1. **Deterministic 56-bit Addressing (`entity_vertex_id`)**: Hashes entity strings (names, emails, phones, domains, IPs, wallets) into positive integer node IDs while preserving readable `n.name` and `n.kind` properties.
+2. **Two-Phase OpenCypher Batch Writes**: Upserts nodes in batches (`<= 1000`) via `UNWIND $rows AS row MERGE`, then links provenance-tagged `LINKED_TO` edges (`predicate`, `confidence`, `source_url`, `case_id`).
+3. **Scope Isolation via `X-Graph-Namespace`**: Each investigation (`detective-<case_id>`) and Auto-OSINT sweep (`sweep-<target>`) isolates its triples cleanly while falling back automatically to NetworkX + SQLite when HydraDB is disabled or unreachable.
 
 ---
 
@@ -169,53 +187,45 @@ flowchart LR
 
 ```mermaid
 flowchart TD
-    Cmd["Plain-English Command in /jarvis"] --> Router["Intent & Entity Extractor"]
-    Router --> Security["SSRF Safety Check"]
-    Security --> Dispatch{"Selected Tools"}
+    Cmd["Plain-English Command in /jarvis"] --> KeyCheck{"LLM Key Configured? (OpenAI / Gemini)"}
+    KeyCheck -->|"Yes"| FC["Native Function-Calling Agent Loop (up to 4 autonomous tool calls)"]
+    KeyCheck -->|"No (Offline / Local)"| DetRouter["Deterministic Intent & Indicator Router"]
 
-    Dispatch -->|"crawl / unrestricted"| CrawlTool["Compliant or Unrestricted Crawl + Index"]
-    Dispatch -->|"recon / tls / rdap / cve"| ReconTool["Passive Infra Recon + Risk Correlations"]
-    Dispatch -->|"username / email / pivot"| IdentityTool["Username, Holehe Email & Identity Pivot"]
-    Dispatch -->|"investigate / dossier"| CaseTool["Open Isolated Detective Case + HydraDB Sync"]
-    Dispatch -->|"path / neighbors / cypher"| GraphTool["HydraDB GraphBLAS Paths, Neighbors & Cypher"]
-    Dispatch -->|"arsenal"| ArsenalTool["Search 753 OSINT Tools"]
-    Dispatch -->|"always on semantic queries"| HybridRAG["Hybrid Vector + BM25 Search + 1-Hop Graph Context"]
+    FC --> Tools["Tool Registry: spyder_auto_sweep, ip_intel, scan_username, scan_email, analyze_hash_cve, graph_neighbors, list_watchlists"]
+    DetRouter --> Sec["SSRF Check & Auto-Dispatch: Bare Domains, GitHub URLs, IPs, CVEs, Hashes, Phones, Crypto, Dorks, Cypher, RAG"]
 
-    CrawlTool --> Synth["Grounded Synthesis (Gemini / OpenAI or Extractive) + Execution Trace"]
-    ReconTool --> Synth
-    IdentityTool --> Synth
-    CaseTool --> Synth
-    GraphTool --> Synth
-    ArsenalTool --> Synth
-    HybridRAG --> Synth
+    Tools --> Reply["Grounded Briefing + Step-by-Step Execution Trace + Source Citations"]
+    Sec --> Reply
 ```
 
 ---
 
-## Crawl Modes & Legal Compliance
+## Crawl Modes, Legal Controls & Clean Slate
 
-| Mode | Purpose | `robots.txt` & `noindex` | Cross-Domain | Throttle Delay | PII Sanitization |
+| Mode | Purpose | `robots.txt` & `noindex` | Cross-Domain | Delay | PII Sanitization |
 |---|---|---|---|---|---|
-| **`COMPLIANCE`** | Production ethical web indexing | Enforced | Disabled by default | Adaptive token bucket | Enforced (`SSN`, cards, keys redacted) |
-| **`UNRESTRICTED`** | Non-compliance demonstration & QA | Bypassed | Enabled | `0.0s` | Enforced by default (optional demo override) |
-| **`DETECTIVE`** | Isolated OSINT case investigations | Configurable (default bypassed) | Enabled (bounded by `max_domains`) | `0.1s` | Configurable |
+| **`COMPLIANCE`** | Ethical public indexing | Enforced | Disabled by default | Adaptive | Enforced (`SSN`, cards, keys masked) |
+| **`UNRESTRICTED`** | Open demonstration & QA | Bypassed | Enabled | `0.0s` | Configurable |
+| **`DETECTIVE`** | Isolated case harvesting | Configurable (default bypassed) | Bounded by `max_domains` | `0.1s` | Configurable |
 
-> **SSRF Safety Guard** stays active across all modes (unless `ALLOW_PRIVATE_IPS=true` is explicitly configured on the server), blocking loopback, private RFC 1918 subnets, and cloud metadata IPs even through HTTP redirects.
+- **SSRF Protection**: Always enforced across crawlers, domain/IP recon, and J.A.R.V.I.S. (unless `ALLOW_PRIVATE_IPS=true` is explicitly enabled), blocking `localhost`, RFC 1918 subnets, loopback IPv6, and cloud metadata endpoints (`169.254.169.254`), including HTTP redirects.
+- **Clean Slate Architecture (`AUTO_SEED_DEMO = false`)**: SPYDER starts with **0** dummy chunks, **0** fake graph nodes, and **0** dummy jobs. Use **`Purge All Data`** in `/settings` (or `POST /api/v1/workspace/purge`) anytime to wipe all SQLite tables and in-memory stores back to zero.
 
 ---
 
 ## Web Platform Pages
 
-Every page in the Next.js console (`apps/web/app/`) includes plain-English titles, quick-start guidance, and clear explanations:
-
-- **`/` (Overview)**: Quick-start guide, metrics, launch either **Compliant Pilot Crawler** or **Non-Compliance Demo Crawler**, and run a quick site rules check.
-- **`/detective` (Detective Mode & OSINT Studio)**: Launch isolated investigations, inspect separated evidence buckets (`Evidence`, `Domains`, `Entities`, `Contacts`, `Assets & Data`, `Security`, `OSINT & HydraDB`), view **Automated Risk Correlations**, trigger **Identity & Cross-Pivot Scans** (`0–100%` scoring + handle permutations), sync per-case scopes to HydraDB, and browse the **753-tool Awesome OSINT Arsenal**.
-- **`/jarvis` (J.A.R.V.I.S. AI Investigator)**: Conversational console with step-by-step execution traces across crawling, OSINT recon, identity pivots, HydraDB queries, and citations.
-- **`/crawls` (Crawls & Live Activity Log)**: Real-time WebSocket / HTTP polling stream with mode badges and document inspection modals.
-- **`/research` (Research Writer & Auto-Scheduler)**: Generate cited research briefings from crawled pages and manage recurring hourly crawl schedules.
-- **`/search` (Smart Document Search)**: Hybrid RAG slider (`AI Meaning 0.0` to `Exact Words 1.0`), topic clusters, and one-click summarization.
-- **`/graph` (Connections & Knowledge Graph)**: Visual SVG topology map, live HydraDB engine telemetry, shortest-path finder (`algo.SPpaths`), 1-hop neighbor explorer (`algo.degree`), PageRank scores, and manual triple ingestion.
-- **`/settings` (API Keys, Safety & Team Workspaces)**: Browser `X-API-Key` storage, server safety posture view, and multi-tenant workspace provisioning.
+- **`/` (`SPYDER OSINT & Operations Center`)**: Zero-clutter metrics overview, quick-launch link to OSINT Studio, **Compliant / Unrestricted Crawler**, and bare-domain rules checker.
+- **`/detective` (`Detective Mode & OSINT Studio`)**:
+  - **Built-In OSINT Execution Workbench** with 10 tabs: `Full Target Sweep` (`1–3` hops + persisted sweep history), `Domain & Subdomains`, `Username Scanner`, `Email (Holehe)`, `IP / ASN / Ports`, `Phone Inspector`, `Crypto Wallet`, `Hash & CVE Intel`, `OSINT Dorks`, and `Smart Cross-Pivot`.
+  - **753 Awesome OSINT Arsenal** directory with category filters and 1-click **`Run in SPYDER`** execution.
+  - **Isolated Case Management**: Launch multi-domain cases, inspect 7 separated buckets (`Evidence`, `Domains`, `Entities`, `Contacts`, `Assets & Data`, `Security`, `OSINT & HydraDB`), and export in **JSON / Markdown / STIX 2.1 / CSV / HTML**.
+- **`/graph` (`Knowledge Graph`)**: Interactive SVG network map with zoom controls (`60%–180%`), degree-aware node selection, PageRank scores, shortest-path finder, 1-hop neighbor explorer, HydraDB sync/status, and **`Run OSINT Sweep on Node →`** jump button.
+- **`/jarvis` (`J.A.R.V.I.S. Core`)**: Chat console supporting natural-language sweeps, GitHub URLs, bare domains, IPs, CVEs, Cypher/GQL queries, Hybrid RAG answers, and step-by-step execution traces.
+- **`/research` (`Research Writer & Watchlist Monitor`)**: Cited research synthesis plus recurring **Watchlist Schedules** with instant **`Check now`** and **`Recent Exposure Diff Alerts`**.
+- **`/search` (`Hybrid Search`)**: RRF hybrid search combining semantic vectors and exact BM25 keywords with topic clustering.
+- **`/crawls` (`Crawls & Telemetry`)**: Real-time WebSocket / polling telemetry log and parsed document/contact inspection modal.
+- **`/settings` (`Workspaces, Keys & Purge`)**: Browser `X-API-Key` configuration, live connector badges (`LLM`, `HIBP`, `Redis`, `Playwright`, `HydraDB`), **`Purge All Data`** button, and tenant provisioning with **Audit Log CSV/JSON** export.
 
 ---
 
@@ -226,86 +236,85 @@ CrawlMind/
 ├── apps/
 │   ├── api/
 │   │   ├── src/crawlmind_api/
-│   │   │   ├── agent/          # detective.py, jarvis.py, identity_osint.py, osint_tools.py, osint_correlator.py, osint_arsenal.py, scheduler.py
-│   │   │   ├── core/           # config.py, security.py (SSRF & auth), storage.py (SQLite), telemetry.py, workspace.py
-│   │   │   ├── crawler/        # engine.py, fetcher.py, frontier.py, legal.py, multiformat.py, parser.py
+│   │   │   ├── agent/          # osint_sweep.py, osint_tools.py, identity_osint.py, osint_correlator.py, osint_arsenal.py, detective.py, jarvis.py, scheduler.py, workflow.py
+│   │   │   ├── core/           # config.py, security.py, storage.py (SQLite 6 tables), telemetry.py, workspace.py
+│   │   │   ├── crawler/        # engine.py, fetcher.py (+ optional Playwright), frontier.py, legal.py, multiformat.py, parser.py
 │   │   │   ├── graph/          # hydradb.py, store.py, analytics.py, extractor.py
 │   │   │   ├── rag/            # chunker.py, embeddings.py, hybrid_search.py, summarizer.py, vector_store.py
-│   │   │   ├── routers/        # crawl.py, detective.py, graph.py, jarvis.py, research.py, schedule.py, search.py, workspace.py, ws.py
-│   │   │   └── main.py         # FastAPI app & lifespan startup
-│   │   └── tests/              # 37 automated pytest suites covering crawler, OSINT, HydraDB, JARVIS, RAG & security
+│   │   │   ├── routers/        # crawl.py, detective.py, graph.py, health.py, jarvis.py, research.py, schedule.py, search.py, workspace.py, ws.py
+│   │   │   └── main.py         # FastAPI app & background monitor lifespan
+│   │   └── tests/              # conftest.py (isolated temp DB) + 43 automated pytest tests
 │   └── web/
-│       ├── app/                # Next.js 14 App Router pages (/, /detective, /jarvis, /crawls, /research, /search, /graph, /settings)
-│       ├── components/         # AppShell navigation & safety sidebar
-│       └── lib/                # Typed API client (api.ts)
+│       ├── app/                # Next.js 14 App Router UI pages
+│       ├── components/         # AppShell sidebar & live status banner
+│       └── lib/                # Typed API client & target normalizer
 ├── data/
-│   └── osint_arsenal.json      # 753 categorized OSINT tools curated from awesome-osint-arsenal
-├── infra/                      # docker-compose.yml (includes HydraDB), Fly, Render, Railway & K8s manifests
+│   └── osint_arsenal.json      # 753 categorized OSINT tools
+├── infra/                      # Docker Compose (includes HydraDB & Redis), Fly, Render, Railway & K8s manifests
 └── vercel.json                 # Monorepo Vercel deployment config
 ```
 
 ---
 
-## Local Development & Docker Setup
+## Local Development, Docker & Vercel Deployment
 
-### Option 1: Docker Compose (with Live HydraDB Container)
+### 1. Run Locally (Python + Node)
+```bash
+# Backend (:8000)
+pip install -r requirements.txt
+cd apps/api
+# PowerShell: $env:PYTHONPATH="$PWD\src"
+PYTHONPATH=src python -m uvicorn crawlmind_api.main:app --host 127.0.0.1 --port 8000
 
-Starts HydraDB (`ghcr.io/hydra-db/hydradb:latest`), FastAPI backend (`:8000` with `HYDRADB_ENABLED=true`), Next.js frontend (`:3000`), and Redis (`:6379`):
+# Frontend (:3000)
+cd apps/web
+npm install
+npm run build && npm run start
+```
 
+### 2. Optional Environment Variables
+- `HYDRADB_ENABLED=true`, `HYDRADB_URL=http://127.0.0.1:8443`, `HYDRADB_TOKEN=...` — connect to live HydraDB `graph-node`.
+- `OPENAI_API_KEY` or `GEMINI_API_KEY` — enable J.A.R.V.I.S. autonomous multi-step function calling.
+- `HIBP_API_KEY` — enable Have I Been Pwned v3 breach lookups in Email OSINT.
+- `PLAYWRIGHT_ENABLED=true` — enable optional headless Chromium SPA rendering when `playwright` is installed.
+- `REQUIRE_API_KEY=true`, `API_KEY=<secret>` — enforce `X-API-Key` header protection on mutating endpoints.
+
+### 3. Docker Compose (with Live HydraDB + Redis)
 ```bash
 docker compose -f infra/docker-compose.yml up --build
 ```
 
-### Option 2: Run Locally (Python + Node)
-
-1. **Backend (`apps/api`)**:
-   ```bash
-   pip install -r requirements.txt
-   cd apps/api
-   # Windows PowerShell: $env:PYTHONPATH="$PWD\src"
-   PYTHONPATH=src python -m uvicorn crawlmind_api.main:app --host 127.0.0.1 --port 8000
-   ```
-   Optional HydraDB environment variables (set `HYDRADB_ENABLED=true` when pointing to a running `graph-node`):
-   - `HYDRADB_ENABLED=true`
-   - `HYDRADB_URL=http://127.0.0.1:8443`
-   - `HYDRADB_ADMIN_URL=http://127.0.0.1:9090`
-   - `HYDRADB_NAMESPACE=default`
-   - `HYDRADB_GRAPH_ID=default`
-   - `HYDRADB_CELL_ID=cell-0`
-   - `HYDRADB_TOKEN=local-development-token-32-bytes`
-
-2. **Frontend (`apps/web`)**:
-   ```bash
-   cd apps/web
-   npm install
-   npm run dev
-   ```
-
-3. **Run Tests, Linting & Type Checks**:
-   ```bash
-   PYTHONPATH=apps/api/src pytest apps/api/tests -v
-   ruff check apps/api/src apps/api/tests
-   mypy apps/api/src
-   cd apps/web && npm run build
-   ```
+### 4. Automated Verification
+```bash
+PYTHONPATH=apps/api/src pytest apps/api/tests -v
+ruff check apps/api/src apps/api/tests
+mypy apps/api/src
+cd apps/web && npm run typecheck && npm run lint && npm run build
+```
 
 ---
 
-## Deploying to Vercel
+## Complete REST & WebSocket API Reference
 
-1. Push your repository to GitHub (`https://github.com/Premchandyadav369/CrawlMind`).
-2. Import the repository into [Vercel Dashboard](https://vercel.com/dashboard) leaving the Root Directory at `./`.
-3. Configure environment variables (`ENVIRONMENT=production`, `API_KEY`, `ALLOW_PRIVATE_IPS=false`, `NEXT_PUBLIC_API_URL`, and optional `HYDRADB_*` / `GEMINI_API_KEY` / `OPENAI_API_KEY`).
-4. Deploy—`vercel.json` routes the Next.js frontend alongside the FastAPI backend functions.
-
----
-
-## Key REST & WebSocket Endpoints
-
-- **Crawling & Telemetry**: `POST /api/v1/crawl/start` (`mode: COMPLIANCE | UNRESTRICTED | DETECTIVE`), `POST /api/v1/crawl/compliance-check`, `GET /api/v1/crawl/jobs`, `GET /api/v1/crawl/jobs/{job_id}/documents`, `WS /ws/crawl/{channel}`
-- **Detective & OSINT**: `POST /api/v1/detective/cases`, `GET /api/v1/detective/cases/{case_id}/dossier`, `POST /api/v1/detective/cases/{case_id}/recon`, `POST /api/v1/detective/cases/{case_id}/identity-pivot`, `POST /api/v1/detective/cases/{case_id}/sync-hydradb`, `POST /api/v1/detective/osint/username`, `POST /api/v1/detective/osint/email`, `POST /api/v1/detective/osint/identity-pivot`, `GET /api/v1/detective/osint/arsenal`
-- **HydraDB & Knowledge Graph**: `GET /api/v1/graph/export`, `GET /api/v1/graph/path`, `GET /api/v1/graph/neighbors`, `GET /api/v1/graph/pagerank`, `GET /api/v1/graph/hydradb/status`, `POST /api/v1/graph/hydradb/sync`, `GET /api/v1/graph/hydradb/prefix`, `POST /api/v1/graph/hydradb/query`
-- **J.A.R.V.I.S. & Search**: `GET /api/v1/jarvis/briefing`, `POST /api/v1/jarvis/command`, `POST /api/v1/search/hybrid`, `POST /api/v1/research/analyze`, `POST /api/v1/schedule/create`
+- **Auto-Sweep & Direct In-App OSINT**:
+  - `POST /api/v1/detective/osint/auto-sweep` (multi-hop auto-classifying target sweep + HydraDB sync)
+  - `GET /api/v1/detective/osint/sweeps` (persisted sweep history)
+  - `POST /api/v1/detective/osint/run-tool` (unified runner across all 753 arsenal tools)
+  - `POST /api/v1/detective/osint/recon` | `/ip` | `/username` | `/email` | `/phone` | `/crypto` | `/hash` | `/dork` | `/identity-pivot`
+  - `GET /api/v1/detective/osint/arsenal`
+- **Detective Cases & Exports**:
+  - `POST /api/v1/detective/cases`, `GET /api/v1/detective/cases/{case_id}/dossier`, `POST /api/v1/detective/cases/{case_id}/recon`, `POST /api/v1/detective/cases/{case_id}/identity-pivot`, `POST /api/v1/detective/cases/{case_id}/sync-hydradb`
+  - `GET /api/v1/detective/cases/{case_id}/export?format=json|md|stix|csv|html`
+- **HydraDB & Knowledge Graph**:
+  - `GET /api/v1/graph/export`, `GET /api/v1/graph/path`, `GET /api/v1/graph/neighbors`, `GET /api/v1/graph/pagerank`
+  - `GET /api/v1/graph/hydradb/status`, `POST /api/v1/graph/hydradb/sync`, `GET /api/v1/graph/hydradb/prefix`, `POST /api/v1/graph/hydradb/query`
+- **Watchlist Monitoring & Diff Alerts**:
+  - `POST /api/v1/schedule/create`, `GET /api/v1/schedule/jobs`, `POST /api/v1/schedule/run-now/{job_id}`, `GET /api/v1/schedule/alerts`
+- **J.A.R.V.I.S., Crawling, Search & Workspace Purge**:
+  - `GET /api/v1/jarvis/briefing`, `POST /api/v1/jarvis/command`
+  - `POST /api/v1/crawl/start`, `POST /api/v1/crawl/compliance-check`, `WS /ws/crawl/{channel}`
+  - `POST /api/v1/search/hybrid`, `POST /api/v1/research/analyze`
+  - `POST / DELETE /api/v1/workspace/purge`, `GET /api/v1/workspace/audit-log/{tenant_id}/export?format=csv|json`
 
 ---
 
