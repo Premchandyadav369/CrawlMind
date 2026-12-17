@@ -13,21 +13,35 @@
 
 ---
 
+## SPYDER in Comic Terms: Batman + Avengers + X-Men
+
+If **SPYDER** walked into Gotham, Avengers Tower, or the X-Mansion, here is what each part of the platform maps to:
+
+| Comic Counterpart | SPYDER Subsystem | How It Works End-to-End |
+|---|---|---|
+| **Batman (The Batcomputer & Detective Vision)** | **Detective Mode & Multi-Hop Auto-Sweep** (`/detective`) | Start with one tiny clue — a `+1` phone number, an `@handle`, an email, or a domain. Like Batman's Batcomputer, SPYDER isolates the investigation into 7 evidence buckets, pivots `1–3` hops across GitHub commits, emails, subdomains, and exposed ports, correlates risks, and exports clean **STIX 2.1 / CSV / HTML / Markdown** case dossiers. |
+| **Iron Man (Tony Stark & J.A.R.V.I.S.)** | **J.A.R.V.I.S. Core & 753-Tool Arsenal** (`/jarvis`) | Ask in plain English (*"Sweep this GitHub profile and show connected CVEs"*). J.A.R.V.I.S. plans multi-step OSINT sweeps using OpenAI/Gemini tool-calling (or local deterministic routing offline) and fires **753 Arsenal gadgets** right inside the platform — zero terminal juggling. |
+| **Professor X (X-Men's Cerebro)** | **HydraDB Knowledge Graph & Watchlist Monitor** (`/graph`, `/research`) | Just as Cerebro lights up connections between people across the globe, **HydraDB** (`OpenCypher` + `GraphBLAS`) links people, emails, organizations, domains, IPs, and wallets into one traversable graph (`algo.SPpaths` + PageRank), while Watchlists keep constant radar on targets for new subdomains, ports, or CVEs. |
+| **Spider-Man (Web-Slinger & Spider-Sense)** | **Dual-Mode Crawler & SSRF Guard** (`/`, `/crawls`) | Spins fast async crawls across domains (`COMPLIANCE` or `UNRESTRICTED`) to catch `mailto:` emails, `tel:` numbers, hidden `robots.txt` admin routes, JS `/api/` paths, and S3 buckets — while **Spider-Sense (SSRF Guard)** instantly blocks loopback, RFC 1918 private IPs, and cloud metadata traps. |
+
+---
+
 ## Table of Contents
 
-1. [What SPYDER Can Do End-to-End](#what-spyder-can-do-end-to-end)
-2. [Real-World SPYDER Investigation Playbooks](#real-world-spyder-investigation-playbooks)
-3. [How People, Numbers, Emails & Infrastructure Connect in the Graph](#how-people-numbers-emails--infrastructure-connect-in-the-graph)
-4. [System Architecture Flow Diagram](#system-architecture-flow-diagram)
-5. [Auto-OSINT Multi-Hop Target Sweep Flow](#auto-osint-multi-hop-target-sweep-flow)
-6. [How We Integrated HydraDB](#how-we-integrated-hydradb)
-7. [J.A.R.V.I.S. AI Investigator Flow](#jarvis-ai-investigator-flow)
-8. [Crawl Modes, Legal Controls & Clean Slate](#crawl-modes-legal-controls--clean-slate)
-9. [Web Platform Pages](#web-platform-pages)
-10. [Repository Structure](#repository-structure)
-11. [Local Development, Docker & Vercel Deployment](#local-development-docker--vercel-deployment)
-12. [Complete REST & WebSocket API Reference](#complete-rest--websocket-api-reference)
-13. [License](#license)
+1. [SPYDER in Comic Terms: Batman + Avengers + X-Men](#spyder-in-comic-terms-batman--avengers--x-men)
+2. [What SPYDER Can Do End-to-End](#what-spyder-can-do-end-to-end)
+3. [Real-World SPYDER Investigation Playbooks](#real-world-spyder-investigation-playbooks)
+4. [How People, Numbers, Emails & Infrastructure Connect in the Graph](#how-people-numbers-emails--infrastructure-connect-in-the-graph)
+5. [System Architecture Flow Diagram](#system-architecture-flow-diagram)
+6. [Auto-OSINT Multi-Hop Target Sweep Flow](#auto-osint-multi-hop-target-sweep-flow)
+7. [How We Integrated HydraDB](#how-we-integrated-hydradb)
+8. [J.A.R.V.I.S. AI Investigator Flow](#jarvis-ai-investigator-flow)
+9. [Crawl Modes, Legal Controls & Clean Slate](#crawl-modes-legal-controls--clean-slate)
+10. [Web Platform Pages](#web-platform-pages)
+11. [Repository Structure](#repository-structure)
+12. [Local Development, Docker & Vercel Deployment](#local-development-docker--vercel-deployment)
+13. [Complete REST & WebSocket API Reference](#complete-rest--websocket-api-reference)
+14. [License](#license)
 
 ---
 
